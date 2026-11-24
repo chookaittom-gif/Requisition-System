@@ -402,4 +402,29 @@ describe('upload helpers (executed from the page source)', () => {
     expect(mqBlock![0]).toContain(".value = ''");
     expect(mqBlock![0]).toContain(".max = ''");
   });
+
+  it('defines personnel lookup helpers at top level so submitRequestInner can call doLookupPersonnel_', () => {
+    expect(html).toMatch(/^async function doLookupPersonnel_\(/m);
+    expect(html).toMatch(/^function applyPersonnelToReqForm_\(/m);
+    expect(html).toMatch(/^function doClearPersonnel_\(/m);
+  });
+
+  it('always hides loader on submitRequest error and during personnel lookup', () => {
+    const submitMatch = html.match(/async function submitRequest\(e\)[\s\S]*?\n\}/);
+    expect(submitMatch).not.toBeNull();
+    expect(submitMatch![0]).toContain('catch(err){ hideLoader(); alertErr(');
+
+    const innerMatch = html.match(/async function submitRequestInner\(e\)[\s\S]*?if\(!ok\)/);
+    expect(innerMatch).not.toBeNull();
+    expect(innerMatch![0]).toContain('finally{ hideLoader(); }');
+  });
+
+  it('aborts slow RPC requests in api() with AbortController and clears timer in finally', () => {
+    const apiMatch = html.match(/async function api\(fn, \.\.\.args\)[\s\S]*?\n\}/);
+    expect(apiMatch).not.toBeNull();
+    expect(apiMatch![0]).toContain('new AbortController()');
+    expect(apiMatch![0]).toContain('signal: ctrl.signal');
+    expect(apiMatch![0]).toContain('clearTimeout(timer)');
+    expect(apiMatch![0]).toContain("e.name === 'AbortError'");
+  });
 });

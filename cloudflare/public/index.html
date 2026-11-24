@@ -683,18 +683,26 @@ async function api(fn, ...args){
   }
 
   let json;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 30000);
   try{
     const r = await fetch('/api/rpc/' + fn, {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ args })
+      body: JSON.stringify({ args }),
+      signal: ctrl.signal
     });
     const txt = await r.text();
     try{ json = JSON.parse(txt); }
     catch(e){ return { ok:false, message:'เซิร์ฟเวอร์ตอบกลับผิดรูปแบบ กรุณาลองใหม่อีกครั้ง' }; }
   }catch(e){
+    if(e && e.name === 'AbortError'){
+      return { ok:false, message:'การเชื่อมต่อใช้เวลานานเกินกำหนด กรุณาลองใหม่อีกครั้ง' };
+    }
     return { ok:false, message:'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ต' };
+  }finally{
+    clearTimeout(timer);
   }
 
   if(json && json.code === 'AUTH'){
@@ -8934,6 +8942,7 @@ async function viewRequestForm(){
   if(!r.ok) return (c.innerHTML = emptyBox(r.message));
   S.cache.materials = r.data;
   S.reqItemSeq = 0;
+  S.reqPersonnel = null;
   const isAuthUser = Boolean(S.user && S.user.Role !== 'guest');
 
   c.innerHTML = `<div class="max-w-4xl mx-auto animate-fadeUp">${cardWrap('แบบฟอร์มขอเบิกพัสดุ','fa-file-pen', `
@@ -9104,222 +9113,6 @@ async function viewRequestForm(){
     </form>`)}</div>`;
 
   $('#rDate').addEventListener('change', e => $('#rDateTh').textContent = thaiDate(e.target.value));
-
-  async function doLookupPersonnel_(codeOverride, silent = false){
-    const codeInp = $('#rPersonnelCode');
-    const code = (codeOverride !== undefined ? codeOverride : (codeInp ? codeInp.value : '')).trim();
-    const msgEl = $('#personnelMsg');
-    const badgeEl = $('#personnelBadge');
-    const btnLookup = $('#btnLookupPersonnel');
-    const btnClear = $('#btnClearPersonnel');
-
-    if(!code){
-      if(!silent && msgEl){
-        msgEl.className = 'mt-2 text-xs font-medium text-rose-600 block animate-fadeUp';
-        msgEl.textContent = 'กรุณาระบุรหัสบุคลากรก่อนค้นหา';
-        msgEl.classList.remove('hidden');
-      }
-      return false;
-    }
-
-    if(btnLookup){
-      btnLookup.disabled = true;
-      btnLookup.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> <span>กำลังค้นหา...</span>';
-    }
-    if(msgEl && !silent){
-      msgEl.className = 'mt-2 text-xs font-medium text-slate-500 block';
-      msgEl.textContent = 'กำลังตรวจสอบรหัสบุคลากร...';
-      msgEl.classList.remove('hidden');
-    }
-
-    try {
-      const res = await api('apiLookupPersonnel', code);
-      if(btnLookup){
-        btnLookup.disabled = false;
-        btnLookup.innerHTML = '<i class="fa-solid fa-magnifying-glass"></i> <span>ค้นหา</span>';
-      }
-
-      if(!res || !res.ok){
-        S.reqPersonnel = null;
-        if(badgeEl) badgeEl.classList.add('hidden');
-        if(msgEl){
-          msgEl.className = 'mt-2 text-xs font-medium text-rose-600 block animate-fadeUp';
-          msgEl.innerHTML = `<span>${esc((res && res.message) || 'ไม่พบข้อมูลบุคลากรสำหรับรหัสดังกล่าว')}</span> 
-            <button type="button" id="btnQuickRegisterPersonnel" class="ml-1.5 underline font-bold text-sky-700 hover:text-sky-900 cursor-pointer inline-flex items-center gap-1">
-              <i class="fa-solid fa-address-card"></i> คลิกเพื่อเพิ่มประวัติผู้เบิกใหม่
-            </button>`;
-          msgEl.classList.remove('hidden');
-          const quickBtn = $('#btnQuickRegisterPersonnel');
-          if(quickBtn){
-            quickBtn.addEventListener('click', () => {
-              registerPersonnelModal(code, applyPersonnelToReqForm_);
-            });
-          }
-        }
-        if(!silent) toast('warning', (res && res.message) || 'ไม่พบข้อมูลบุคลากรสำหรับรหัสดังกล่าว');
-        return false;
-      }
-
-      applyPersonnelToReqForm_(res.data);
-      if(!silent) toast('success', `พบข้อมูลบุคลากร: ${res.data.FullName}`);
-      return true;
-    } catch(err){
-      if(btnLookup){
-        btnLookup.disabled = false;
-        btnLookup.innerHTML = '<i class="fa-solid fa-magnifying-glass"></i> <span>ค้นหา</span>';
-      }
-      if(msgEl){
-        msgEl.className = 'mt-2 text-xs font-medium text-rose-600 block animate-fadeUp';
-        msgEl.textContent = 'เกิดข้อผิดพลาดในการตรวจสอบรหัส: ' + (err.message || err);
-        msgEl.classList.remove('hidden');
-      }
-      return false;
-    }
-  }
-
-  function applyPersonnelToReqForm_(p){
-    S.reqPersonnel = p;
-    const codeInp = $('#rPersonnelCode');
-    const btnLookup = $('#btnLookupPersonnel');
-    const btnRegister = $('#btnRegisterPersonnel');
-    const btnClear = $('#btnClearPersonnel');
-    const badgeEl = $('#personnelBadge');
-    const msgEl = $('#personnelMsg');
-
-    // 1. Fill and lock FullName
-    const nameInp = $('#rName');
-    if(nameInp){
-      nameInp.value = p.FullName;
-      nameInp.readOnly = true;
-      nameInp.classList.add('bg-slate-100', 'text-slate-600', 'cursor-not-allowed');
-    }
-
-    // 2. Fill and lock Position
-    const posEl = $('#rPos');
-    if(posEl){
-      if(posEl.tagName === 'SELECT'){
-        let opt = Array.from(posEl.options).find(o => o.value === p.Position);
-        if(!opt && p.Position){
-          opt = document.createElement('option');
-          opt.value = p.Position;
-          opt.textContent = p.Position;
-          posEl.appendChild(opt);
-        }
-        posEl.value = p.Position || '';
-        posEl.disabled = true;
-        posEl.classList.add('bg-slate-100', 'text-slate-600', 'cursor-not-allowed');
-      } else {
-        posEl.value = p.Position || '';
-        posEl.readOnly = true;
-        posEl.classList.add('bg-slate-100', 'text-slate-600', 'cursor-not-allowed');
-      }
-    }
-
-    // 3. Fill and lock Department
-    const deptInp = $('#rDept');
-    if(deptInp){
-      const val = p.Department || '';
-      if(deptInp.tagName === 'SELECT'){
-        if(val && !Array.from(deptInp.options).some(o => o.value === val)){
-          const opt = document.createElement('option');
-          opt.value = val;
-          opt.textContent = val;
-          deptInp.appendChild(opt);
-        }
-        deptInp.value = val;
-        deptInp.disabled = true;
-        deptInp.classList.add('bg-slate-100', 'text-slate-600', 'cursor-not-allowed');
-      } else {
-        deptInp.value = val;
-        deptInp.readOnly = true;
-        deptInp.classList.add('bg-slate-100', 'text-slate-600', 'cursor-not-allowed');
-      }
-    }
-    if($('#btnToggleDept')) $('#btnToggleDept').classList.add('hidden');
-    if($('#deptMenu')) $('#deptMenu').classList.add('hidden');
-
-    // Lock PersonnelCode input & toggle buttons
-    if(codeInp){
-      codeInp.value = p.Code;
-      codeInp.readOnly = true;
-      codeInp.classList.add('bg-slate-100', 'text-slate-600', 'cursor-not-allowed');
-    }
-    if(btnLookup) btnLookup.classList.add('hidden');
-    if(btnRegister) btnRegister.classList.add('hidden');
-    if(btnClear) btnClear.classList.remove('hidden');
-    if(badgeEl) badgeEl.classList.remove('hidden');
-
-    if(msgEl){
-      msgEl.className = 'mt-2 text-xs font-medium text-emerald-700 block animate-fadeUp';
-      msgEl.innerHTML = `<i class="fa-solid fa-circle-check"></i> ตรวจสอบพบข้อมูล: <b>${esc(p.FullName)}</b> (${esc(p.Position || '-')}, ${esc(p.Department || '-')})`;
-      msgEl.classList.remove('hidden');
-    }
-    saveReqDraft(false);
-  }
-
-  function doClearPersonnel_(){
-    S.reqPersonnel = null;
-    const codeInp = $('#rPersonnelCode');
-    const btnLookup = $('#btnLookupPersonnel');
-    const btnRegister = $('#btnRegisterPersonnel');
-    const btnClear = $('#btnClearPersonnel');
-    const badgeEl = $('#personnelBadge');
-    const msgEl = $('#personnelMsg');
-
-    if(codeInp){
-      codeInp.value = '';
-      codeInp.readOnly = false;
-      codeInp.classList.remove('bg-slate-100', 'text-slate-600', 'cursor-not-allowed');
-    }
-    if(btnLookup) btnLookup.classList.remove('hidden');
-    if(btnRegister) btnRegister.classList.remove('hidden');
-    if(btnClear) btnClear.classList.add('hidden');
-    if(badgeEl) badgeEl.classList.add('hidden');
-    if(msgEl) msgEl.classList.add('hidden');
-
-    // Reset Name
-    const nameInp = $('#rName');
-    if(nameInp){
-      if(S.user && S.user.Role !== 'guest' && S.user.FullName){
-        nameInp.value = S.user.FullName;
-        nameInp.readOnly = true;
-      } else {
-        nameInp.value = '';
-        nameInp.readOnly = false;
-        nameInp.classList.remove('bg-slate-100', 'text-slate-600', 'cursor-not-allowed');
-      }
-    }
-
-    // Reset Position
-    const posEl = $('#rPos');
-    if(posEl){
-      if(S.user && S.user.Role !== 'guest' && S.user.Position){
-        posEl.value = S.user.Position;
-        if(posEl.tagName === 'INPUT') posEl.readOnly = true;
-      } else {
-        posEl.value = '';
-        posEl.disabled = false;
-        posEl.classList.remove('bg-slate-100', 'text-slate-600', 'cursor-not-allowed');
-      }
-    }
-
-    // Reset Department
-    const deptInp = $('#rDept');
-    if(deptInp){
-      const defaultDept = (S.user && S.user.Role !== 'guest' && (S.user.Department || 'สำนักงานศูนย์การศึกษา')) || '';
-      deptInp.value = defaultDept;
-      if(deptInp.tagName === 'SELECT'){
-        deptInp.disabled = false;
-      } else {
-        deptInp.readOnly = false;
-      }
-      deptInp.classList.remove('bg-slate-100', 'text-slate-600', 'cursor-not-allowed');
-    }
-    if($('#btnToggleDept')) $('#btnToggleDept').classList.remove('hidden');
-
-    saveReqDraft(false);
-    if(codeInp) codeInp.focus();
-  }
 
   $('#btnLookupPersonnel')?.addEventListener('click', () => doLookupPersonnel_());
   $('#btnRegisterPersonnel')?.addEventListener('click', () => {
@@ -9517,6 +9310,222 @@ async function viewRequestForm(){
   $('#frmReq').addEventListener('submit', submitRequest);
 }
 
+async function doLookupPersonnel_(codeOverride, silent = false){
+  const codeInp = $('#rPersonnelCode');
+  const code = (codeOverride !== undefined ? codeOverride : (codeInp ? codeInp.value : '')).trim();
+  const msgEl = $('#personnelMsg');
+  const badgeEl = $('#personnelBadge');
+  const btnLookup = $('#btnLookupPersonnel');
+  const btnClear = $('#btnClearPersonnel');
+
+  if(!code){
+    if(!silent && msgEl){
+      msgEl.className = 'mt-2 text-xs font-medium text-rose-600 block animate-fadeUp';
+      msgEl.textContent = 'กรุณาระบุรหัสบุคลากรก่อนค้นหา';
+      msgEl.classList.remove('hidden');
+    }
+    return false;
+  }
+
+  if(btnLookup){
+    btnLookup.disabled = true;
+    btnLookup.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> <span>กำลังค้นหา...</span>';
+  }
+  if(msgEl && !silent){
+    msgEl.className = 'mt-2 text-xs font-medium text-slate-500 block';
+    msgEl.textContent = 'กำลังตรวจสอบรหัสบุคลากร...';
+    msgEl.classList.remove('hidden');
+  }
+
+  try {
+    const res = await api('apiLookupPersonnel', code);
+    if(btnLookup){
+      btnLookup.disabled = false;
+      btnLookup.innerHTML = '<i class="fa-solid fa-magnifying-glass"></i> <span>ค้นหา</span>';
+    }
+
+    if(!res || !res.ok){
+      S.reqPersonnel = null;
+      if(badgeEl) badgeEl.classList.add('hidden');
+      if(msgEl){
+        msgEl.className = 'mt-2 text-xs font-medium text-rose-600 block animate-fadeUp';
+        msgEl.innerHTML = `<span>${esc((res && res.message) || 'ไม่พบข้อมูลบุคลากรสำหรับรหัสดังกล่าว')}</span> 
+          <button type="button" id="btnQuickRegisterPersonnel" class="ml-1.5 underline font-bold text-sky-700 hover:text-sky-900 cursor-pointer inline-flex items-center gap-1">
+            <i class="fa-solid fa-address-card"></i> คลิกเพื่อเพิ่มประวัติผู้เบิกใหม่
+          </button>`;
+        msgEl.classList.remove('hidden');
+        const quickBtn = $('#btnQuickRegisterPersonnel');
+        if(quickBtn){
+          quickBtn.addEventListener('click', () => {
+            registerPersonnelModal(code, applyPersonnelToReqForm_);
+          });
+        }
+      }
+      if(!silent) toast('warning', (res && res.message) || 'ไม่พบข้อมูลบุคลากรสำหรับรหัสดังกล่าว');
+      return false;
+    }
+
+    applyPersonnelToReqForm_(res.data);
+    if(!silent) toast('success', `พบข้อมูลบุคลากร: ${res.data.FullName}`);
+    return true;
+  } catch(err){
+    if(btnLookup){
+      btnLookup.disabled = false;
+      btnLookup.innerHTML = '<i class="fa-solid fa-magnifying-glass"></i> <span>ค้นหา</span>';
+    }
+    if(msgEl){
+      msgEl.className = 'mt-2 text-xs font-medium text-rose-600 block animate-fadeUp';
+      msgEl.textContent = 'เกิดข้อผิดพลาดในการตรวจสอบรหัส: ' + (err.message || err);
+      msgEl.classList.remove('hidden');
+    }
+    return false;
+  }
+}
+
+function applyPersonnelToReqForm_(p){
+  S.reqPersonnel = p;
+  const codeInp = $('#rPersonnelCode');
+  const btnLookup = $('#btnLookupPersonnel');
+  const btnRegister = $('#btnRegisterPersonnel');
+  const btnClear = $('#btnClearPersonnel');
+  const badgeEl = $('#personnelBadge');
+  const msgEl = $('#personnelMsg');
+
+  // 1. Fill and lock FullName
+  const nameInp = $('#rName');
+  if(nameInp){
+    nameInp.value = p.FullName;
+    nameInp.readOnly = true;
+    nameInp.classList.add('bg-slate-100', 'text-slate-600', 'cursor-not-allowed');
+  }
+
+  // 2. Fill and lock Position
+  const posEl = $('#rPos');
+  if(posEl){
+    if(posEl.tagName === 'SELECT'){
+      let opt = Array.from(posEl.options).find(o => o.value === p.Position);
+      if(!opt && p.Position){
+        opt = document.createElement('option');
+        opt.value = p.Position;
+        opt.textContent = p.Position;
+        posEl.appendChild(opt);
+      }
+      posEl.value = p.Position || '';
+      posEl.disabled = true;
+      posEl.classList.add('bg-slate-100', 'text-slate-600', 'cursor-not-allowed');
+    } else {
+      posEl.value = p.Position || '';
+      posEl.readOnly = true;
+      posEl.classList.add('bg-slate-100', 'text-slate-600', 'cursor-not-allowed');
+    }
+  }
+
+  // 3. Fill and lock Department
+  const deptInp = $('#rDept');
+  if(deptInp){
+    const val = p.Department || '';
+    if(deptInp.tagName === 'SELECT'){
+      if(val && !Array.from(deptInp.options).some(o => o.value === val)){
+        const opt = document.createElement('option');
+        opt.value = val;
+        opt.textContent = val;
+        deptInp.appendChild(opt);
+      }
+      deptInp.value = val;
+      deptInp.disabled = true;
+      deptInp.classList.add('bg-slate-100', 'text-slate-600', 'cursor-not-allowed');
+    } else {
+      deptInp.value = val;
+      deptInp.readOnly = true;
+      deptInp.classList.add('bg-slate-100', 'text-slate-600', 'cursor-not-allowed');
+    }
+  }
+  if($('#btnToggleDept')) $('#btnToggleDept').classList.add('hidden');
+  if($('#deptMenu')) $('#deptMenu').classList.add('hidden');
+
+  // Lock PersonnelCode input & toggle buttons
+  if(codeInp){
+    codeInp.value = p.Code;
+    codeInp.readOnly = true;
+    codeInp.classList.add('bg-slate-100', 'text-slate-600', 'cursor-not-allowed');
+  }
+  if(btnLookup) btnLookup.classList.add('hidden');
+  if(btnRegister) btnRegister.classList.add('hidden');
+  if(btnClear) btnClear.classList.remove('hidden');
+  if(badgeEl) badgeEl.classList.remove('hidden');
+
+  if(msgEl){
+    msgEl.className = 'mt-2 text-xs font-medium text-emerald-700 block animate-fadeUp';
+    msgEl.innerHTML = `<i class="fa-solid fa-circle-check"></i> ตรวจสอบพบข้อมูล: <b>${esc(p.FullName)}</b> (${esc(p.Position || '-')}, ${esc(p.Department || '-')})`;
+    msgEl.classList.remove('hidden');
+  }
+  saveReqDraft(false);
+}
+
+function doClearPersonnel_(){
+  S.reqPersonnel = null;
+  const codeInp = $('#rPersonnelCode');
+  const btnLookup = $('#btnLookupPersonnel');
+  const btnRegister = $('#btnRegisterPersonnel');
+  const btnClear = $('#btnClearPersonnel');
+  const badgeEl = $('#personnelBadge');
+  const msgEl = $('#personnelMsg');
+
+  if(codeInp){
+    codeInp.value = '';
+    codeInp.readOnly = false;
+    codeInp.classList.remove('bg-slate-100', 'text-slate-600', 'cursor-not-allowed');
+  }
+  if(btnLookup) btnLookup.classList.remove('hidden');
+  if(btnRegister) btnRegister.classList.remove('hidden');
+  if(btnClear) btnClear.classList.add('hidden');
+  if(badgeEl) badgeEl.classList.add('hidden');
+  if(msgEl) msgEl.classList.add('hidden');
+
+  // Reset Name
+  const nameInp = $('#rName');
+  if(nameInp){
+    if(S.user && S.user.Role !== 'guest' && S.user.FullName){
+      nameInp.value = S.user.FullName;
+      nameInp.readOnly = true;
+    } else {
+      nameInp.value = '';
+      nameInp.readOnly = false;
+      nameInp.classList.remove('bg-slate-100', 'text-slate-600', 'cursor-not-allowed');
+    }
+  }
+
+  // Reset Position
+  const posEl = $('#rPos');
+  if(posEl){
+    if(S.user && S.user.Role !== 'guest' && S.user.Position){
+      posEl.value = S.user.Position;
+      if(posEl.tagName === 'INPUT') posEl.readOnly = true;
+    } else {
+      posEl.value = '';
+      posEl.disabled = false;
+      posEl.classList.remove('bg-slate-100', 'text-slate-600', 'cursor-not-allowed');
+    }
+  }
+
+  // Reset Department
+  const deptInp = $('#rDept');
+  if(deptInp){
+    const defaultDept = (S.user && S.user.Role !== 'guest' && (S.user.Department || 'สำนักงานศูนย์การศึกษา')) || '';
+    deptInp.value = defaultDept;
+    if(deptInp.tagName === 'SELECT'){
+      deptInp.disabled = false;
+    } else {
+      deptInp.readOnly = false;
+    }
+    deptInp.classList.remove('bg-slate-100', 'text-slate-600', 'cursor-not-allowed');
+  }
+  if($('#btnToggleDept')) $('#btnToggleDept').classList.remove('hidden');
+
+  saveReqDraft(false);
+  if(codeInp) codeInp.focus();
+}
+
 
 const MAX_REQ_ROWS = 50; // ให้ตรงกับ MAX_ITEMS ฝั่ง server
 function addItemRow(selectedId = ''){
@@ -9627,6 +9636,7 @@ async function submitRequest(e){
   const btn = (e.submitter) || $('#frmReq button[type="submit"]');
   if(btn) btn.disabled = true;
   try{ await submitRequestInner(e); }
+  catch(err){ hideLoader(); alertErr((err && err.message) || 'เกิดข้อผิดพลาดในการส่งใบขอเบิก กรุณาลองใหม่อีกครั้ง'); }
   finally{ S.submitting = false; if(btn) btn.disabled = false; }
 }
 
@@ -9671,8 +9681,9 @@ async function submitRequestInner(e){
   const pCode = (!isAuthUser && $('#rPersonnelCode') && $('#rPersonnelCode').value.trim()) || '';
   if(!isAuthUser && pCode && !S.reqPersonnel){
     showLoader('กำลังตรวจสอบรหัสบุคลากร...');
-    const ok = await doLookupPersonnel_(pCode, true);
-    hideLoader();
+    let ok = false;
+    try{ ok = await doLookupPersonnel_(pCode, true); }
+    finally{ hideLoader(); }
     if(!ok){
       focusAndScroll($('#rPersonnelCode'), 'รหัสบุคลากรไม่ถูกต้องหรือไม่พบในระบบ กรุณาตรวจสอบหรือกดปุ่มเปลี่ยนรหัสก่อนบันทึก');
       return;

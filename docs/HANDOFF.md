@@ -20,6 +20,17 @@
 
 ---
 
+## 2.000000000000 Session ล่าสุด (2026-11-24 Fix Stuck Withdrawal Loader on Guest Submit & RPC Timeout)
+
+ผ่าน grill-me: ผู้ใช้งานทั่วไป (guest) บนมือถือ Android กดส่งใบขอเบิกแล้วค้างหน้าโหลด `กำลังตรวจสอบรหัสบุคลากร...` หรือ `กำลังบันทึกใบขอเบิก...`
+- **สาเหตุหลัก:** (1) `doLookupPersonnel_`, `applyPersonnelToReqForm_`, และ `doClearPersonnel_` ถูกประกาศซ้อนไว้ใน `viewRequestForm()` แต่ `submitRequestInner()` เรียกใช้ `doLookupPersonnel_` จากระดับ top-level ทำให้เกิด `ReferenceError` เมื่อกรอกรหัสบุคลากรแล้วกดส่งโดย `S.reqPersonnel` ยังว่าง ส่งผลให้ `hideLoader()` ไม่ถูกเรียกและค้างหน้าโหลดถาวร (2) `submitRequest` / `submitRequestInner` ไม่มี `try/catch` และ `finally{ hideLoader(); }` ครอบทุกทางออก (3) `api()` เรียก `fetch` โดยไม่มี timeout ทำให้เมื่อเครือข่ายมือถือสะดุดหน้าโหลดค้างไม่คืนสถานะ
+- **เปลี่ยน:**
+  - `cloudflare/public/index.html`: ย้าย `doLookupPersonnel_`, `applyPersonnelToReqForm_`, `doClearPersonnel_` ออกมาไว้ระดับ top-level หลัง `viewRequestForm()`, รีเซ็ต `S.reqPersonnel = null` เมื่อเปิดฟอร์มใหม่, เพิ่ม `catch` ใน `submitRequest()` ให้เรียก `hideLoader()` + `alertErr()`, ครอบ `doLookupPersonnel_` ใน `submitRequestInner()` ด้วย `try/finally{ hideLoader(); }`, และเพิ่ม `AbortController` timeout 30 วินาทีใน `api()` พร้อมคืนข้อความภาษาไทยเมื่อ `AbortError`
+  - `cloudflare/test/node/frontend.test.ts`: เพิ่ม 3 static/regression tests ตรวจ scope ระดับ top-level ของ helpers, การเรียก `hideLoader()` ใน error/finally, และ timeout `AbortController` ใน `api()`
+- **ตรวจ:** `npm run typecheck` (`tsc --noEmit`) และ `npm test` ใน `cloudflare/` ผ่านครบ 100% (12 files / 203 tests + 3 node files / 53 tests); ยังไม่ได้ทดสอบกดส่งจริงบนอุปกรณ์ Android บน production
+
+---
+
 ## 2.00000000000 Session ล่าสุด (2026-11-18 Office Hours Notice on Requisition Form)
 
 ผ่าน grill-me: ปัญหา "เบิกพัสดุตอนเลิกงาน เจ้าหน้าที่ไม่อยู่" — ผู้ใช้ยืนยันไม่มีคนเวรตอนเย็น และเคสด่วนเกิดแทบไม่มี จึงตัดสินใจ **ไม่เพิ่มกลไกใหม่** (ไม่ทำปฏิทินเวร/auto-approve) ให้ใบที่ยื่นนอกเวลาได้รับการพิจารณาวันทำการถัดไปตามปกติ และเคสด่วนใช้การอนุมัติทางไกลผ่านมือถือ/LINE ที่มีอยู่แล้ว (เป็นนโยบาย ไม่ใช่โค้ด)
