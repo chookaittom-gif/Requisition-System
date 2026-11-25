@@ -20,6 +20,19 @@
 
 ---
 
+## 2.0000000000000 Session ล่าสุด (2026-11-25 Remove Duplicate GEMINI.md & Global Tooling Tuning)
+
+ผ่าน grill-me + karpathy-guidelines: ลดการโหลดกฎซ้ำซ้อนเข้า `<user_rules>` และปรับจูนเครื่องมือระดับ Global
+- **เปลี่ยนใน Repo:**
+  - ลบ `GEMINI.md` (`2,333 bytes`, 41 บรรทัด) ออกเนื่องจากเนื้อหาบล็อก `<!-- graft:start -->...<!-- graft:end -->` ซ้ำ 100% กับส่วนท้ายของ `AGENTS.md` (ยังคง `AGENTS.md` ไว้เป็นแหล่งเดียว และคง `egm` กับ Global `~/.gemini/GEMINI.md` ไว้ตามเดิม)
+- **เปลี่ยนระดับ Global (`~/.gemini/`):**
+  - ติดตั้งปลั๊กอิน `agy-fast` (`v0.3.1`) ที่ `~/.gemini/config/plugins/agy-fast` ตั้ง `--auto-update notify` และ `toolLoading: eager`
+  - เพิ่ม `~/.gemini/config/plugins/agy-fast/rules/AGENTS.local.md` (`trigger: always_on`) แยกบทบาทการใช้ `graft` (สำหรับ repo ที่ index แล้ว) / `agy-fast_fast` (repo ที่ไม่ได้ index + `apply_edits` / `run_checks`) / `rtk` (คำสั่งเดี่ยวที่ stdout ยาว)
+  - ลบ `sigmap` ออกจาก `~/.gemini/config/mcp_config.json` และ `~/.gemini/antigravity-ide/mcp_config.json` (คง `drawio` ไว้)
+- **ตรวจ:** `npm test` ใน `cloudflare/` ผ่านครบ (12 files / 203 tests + 3 node files / 53 tests); `graft build` ผ่าน (352 nodes, 932 edges, 48 cards) และยืนยันว่าไม่สร้าง `GEMINI.md` กลับมาซ้ำ
+
+---
+
 ## 2.000000000000 Session ล่าสุด (2026-11-24 Fix Stuck Withdrawal Loader on Guest Submit & RPC Timeout)
 
 ผ่าน grill-me: ผู้ใช้งานทั่วไป (guest) บนมือถือ Android กดส่งใบขอเบิกแล้วค้างหน้าโหลด `กำลังตรวจสอบรหัสบุคลากร...` หรือ `กำลังบันทึกใบขอเบิก...`
