@@ -20,6 +20,17 @@
 
 ---
 
+## 2.0000000000000 Session ล่าสุด (2026-12-02 Fix Material Option data-stock Collision in addItemRow)
+
+ผ่าน grill-me + ทดสอบบน Production (read-only) และ Local Dev: ผู้ขอเบิกเลือกพัสดุที่มีสต็อกคงเหลือ (เช่น `001-0005`, `001-0003`) แล้วกดส่งคำขอ ระบบแสดงข้อผิดพลาด `ไม่พบรายการพัสดุที่ถูกต้อง` และช่อง `คงเหลือ` แสดง `-`
+- **สาเหตุหลัก:** ใน `renderGroupedMaterialOptions()` (`cloudflare/public/index.html:1353`) `<option>` แต่ละตัวมี `data-stock="<StockQty>"` ส่วนใน `addItemRow()` (`cloudflare/public/index.html:9574,9603`) ใช้ global selector `$(`[data-stock="${i}"]`)` (`document.querySelector`) เมื่อ `<select>` มาก่อน `<input data-stock="${i}">` ใน DOM และมี `<option>` ที่มี `StockQty == i` (เช่น `001-0003` สต็อก `1` ในแถวที่ 1 หรือ `001-0005` สต็อก `2` ในแถวที่ 2) คำสั่งจึงจับ `<option>` แทน `<input>` ทำให้ (1) ช่อง `คงเหลือ` ว่าง (`-`) และ (2) `.value` ของ `<option>` นั้นถูกเขียนทับจาก `"M-..."` เป็นเลขสต็อก (`"1"`/`"2"`) เมื่อส่งไป `apiCreateRequest` (`cloudflare/src/api/requests.ts:335-336`) จึงหา `materials.id` ไม่พบและคืน `ไม่พบรายการพัสดุที่ถูกต้อง`; นอกจากนี้ `mq` (`input`) ยังไม่ล้าง `data-unit` เมื่อผลค้นหาว่างจนรีเซ็ตการเลือก
+- **เปลี่ยน:**
+  - `cloudflare/public/index.html`: ใน `addItemRow()` กำหนด scope ภายใน `rowEl = $('#itemRows').lastElementChild` ด้วย tag+attribute selector (`select[data-sel]`, `input[data-mq]`, `input[data-code]`, `input[data-stock]`, `span[data-unit]`, `input[data-qty]`, `button[data-rm]`) และแยก helper `syncRowDisplay()` ใช้ทั้งใน `sel` (`change`) และ `mq` (`input`) เพื่อล้างหน่วยพร้อมรหัส/คงเหลือเมื่อรีเซ็ตตัวเลือก
+  - `cloudflare/test/node/frontend.test.ts`: เพิ่ม regression test ตรวจการ scope selector ใน `addItemRow()` และ `syncRowDisplay()` ใน `mq.addEventListener('input')`
+- **ตรวจ:** `npm run typecheck` (`tsc --noEmit`) และ `npm test` ใน `cloudflare/` ผ่านครบ 100% (12 files / 203 tests + 3 node files / 54 tests) และทดสอบ DOM จริงบน `wrangler dev --local --port 8791` (เลือก `001-0003` แถว 1 + `001-0005` แถว 2 + กดส่งได้ `ok: true` + ทดสอบล้างหน่วยเมื่อค้นหาไม่พบ)
+
+---
+
 ## 2.0000000000000 Session ล่าสุด (2026-11-25 Remove Duplicate GEMINI.md & Global Tooling Tuning)
 
 ผ่าน grill-me + karpathy-guidelines: ลดการโหลดกฎซ้ำซ้อนเข้า `<user_rules>` และปรับจูนเครื่องมือระดับ Global

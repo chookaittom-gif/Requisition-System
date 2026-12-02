@@ -427,4 +427,21 @@ describe('upload helpers (executed from the page source)', () => {
     expect(apiMatch![0]).toContain('clearTimeout(timer)');
     expect(apiMatch![0]).toContain("e.name === 'AbortError'");
   });
+
+  it('scopes addItemRow inputs/spans by tag within rowEl to prevent <option data-stock> collision and clears unit on reset', () => {
+    const addRowMatch = html.match(/function addItemRow\(selectedId = ''\)[\s\S]*?\n\}/);
+    expect(addRowMatch).not.toBeNull();
+    const body = addRowMatch![0];
+    expect(body).toContain("const rowEl = $('#itemRows').lastElementChild;");
+    expect(body).toContain('rowEl.querySelector(`input[data-code="${i}"]`)');
+    expect(body).toContain('rowEl.querySelector(`input[data-stock="${i}"]`)');
+    expect(body).toContain('rowEl.querySelector(`span[data-unit="${i}"]`)');
+    expect(body).not.toContain('$(`[data-stock="${i}"]`)');
+    expect(body).not.toContain('$(`[data-code="${i}"]`)');
+    expect(body).not.toContain('$(`[data-unit="${i}"]`)');
+
+    const mqBlock = body.match(/mq\.addEventListener\('input'[\s\S]*?\n  \}\);/);
+    expect(mqBlock).not.toBeNull();
+    expect(mqBlock![0]).toContain('syncRowDisplay()');
+  });
 });

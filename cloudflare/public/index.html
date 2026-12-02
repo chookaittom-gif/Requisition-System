@@ -9563,16 +9563,25 @@ function addItemRow(selectedId = ''){
   </div>`;
   $('#itemRows').insertAdjacentHTML('beforeend', html);
 
-  const sel = $(`[data-sel="${i}"]`);
-  const mq = $(`[data-mq="${i}"]`);
+  const rowEl = $('#itemRows').lastElementChild;
+  const sel = rowEl.querySelector(`select[data-sel="${i}"]`);
+  const mq = rowEl.querySelector(`input[data-mq="${i}"]`);
+  const codeEl = rowEl.querySelector(`input[data-code="${i}"]`);
+  const stockEl = rowEl.querySelector(`input[data-stock="${i}"]`);
+  const unitEl = rowEl.querySelector(`span[data-unit="${i}"]`);
+  const syncRowDisplay = () => {
+    const o = sel.selectedOptions[0];
+    const mat = o && o.value ? mats.find(m => String(m.ID) === String(o.value)) : null;
+    if(unitEl) unitEl.textContent = mat && mat.Unit ? `(${mat.Unit})` : '';
+    codeEl.value  = o && o.value ? (o.dataset.code || '') : '';
+    stockEl.value = o && o.value ? nf(o.dataset.stock) : '';
+  };
   mq.addEventListener('input', ()=>{
     const cur = sel.value;
     sel.innerHTML = renderGroupedMaterialOptions(filterMats(mats, mq.value), cur, { onlyInStock: true });
     if(sel.value !== cur){
-      const o = sel.selectedOptions[0];
-      $(`[data-code="${i}"]`).value  = o && o.value ? o.dataset.code : '';
-      $(`[data-stock="${i}"]`).value = o && o.value ? nf(o.dataset.stock) : '';
-      const qEl = $(`[data-qty="${i}"]`);
+      syncRowDisplay();
+      const qEl = rowEl.querySelector(`input[data-qty="${i}"]`);
       qEl.value = ''; qEl.max = '';
     }
     // เหลือผลลัพธ์เดียว → เลือกให้อัตโนมัติ
@@ -9589,19 +9598,15 @@ function addItemRow(selectedId = ''){
     if(first){
       sel.value = first.value;
       sel.dispatchEvent(new Event('change'));
-      $(`[data-qty="${i}"]`).focus();
+      rowEl.querySelector(`input[data-qty="${i}"]`).focus();
     } else {
       toast('warning', 'ไม่พบพัสดุที่ตรงกับคำค้นหา');
     }
   });
   sel.addEventListener('change', ()=>{
+    syncRowDisplay();
     const o = sel.selectedOptions[0];
-    const mat = o && o.value ? mats.find(m => String(m.ID) === String(o.value)) : null;
-    const unitEl = $(`[data-unit="${i}"]`);
-    if(unitEl) unitEl.textContent = mat && mat.Unit ? `(${mat.Unit})` : '';
-    $(`[data-code="${i}"]`).value  = o && o.value ? o.dataset.code : '';
-    $(`[data-stock="${i}"]`).value = o && o.value ? nf(o.dataset.stock) : '';
-    const q = $(`[data-qty="${i}"]`);
+    const q = rowEl.querySelector(`input[data-qty="${i}"]`);
     const avail = o && o.value ? parseFloat(o.dataset.stock || 0) : 0;
     q.max = avail > 0 ? avail : '';
     if(avail > 0){
@@ -9612,7 +9617,7 @@ function addItemRow(selectedId = ''){
     }
     saveReqDraft(false);
   });
-  $(`[data-qty="${i}"]`).addEventListener('input', e=>{
+  rowEl.querySelector(`input[data-qty="${i}"]`).addEventListener('input', e=>{
     const v = parseFloat(e.target.value);
     if(!isNaN(v) && !Number.isInteger(v)) e.target.value = String(Math.floor(v)); // จำนวนเต็มเท่านั้น
     const max = parseFloat(e.target.max||0);
@@ -9621,9 +9626,9 @@ function addItemRow(selectedId = ''){
     }
     saveReqDraft(false);
   });
-  $(`[data-rm="${i}"]`).addEventListener('click', ()=>{
+  rowEl.querySelector(`button[data-rm="${i}"]`).addEventListener('click', ()=>{
     if($$('#itemRows > div').length<=1) return toast('warning','ต้องมีอย่างน้อย 1 รายการ');
-    $(`[data-row="${i}"]`).remove();
+    rowEl.remove();
     saveReqDraft(false);
   });
 }
