@@ -1,5 +1,6 @@
 import { fail } from '../http';
 import { logAudit } from '../lib/audit';
+import { INVALID_KEY_MSG, MISMATCH_MSG, isUniqueViolation, payloadHash, readIdempotencyKey } from '../lib/idempotency';
 import { genId } from '../lib/ids';
 import { computeStockState, toLegacy } from '../lib/rows';
 import { movementStmt } from '../lib/stock';
@@ -456,6 +457,29 @@ registerRpc('apiPurchaseMaterials', 'officer', (ctx, args) =>
     const db = ctx.env.DB;
     const list = args[0];
     if (!Array.isArray(list)) return fail('รูปแบบข้อมูลไม่ถูกต้อง', 'VALIDATION');
+    const idemKey = readIdempotencyKey(asObj(args[1]).IdempotencyKey);
+    if (idemKey === null) throw new ValidationError(INVALID_KEY_MSG);
+    const idemHash = idemKey
+      ? await payloadHash(
+          list.map((raw) => {
+            const it = asObj(raw);
+            return [str(it.MaterialID), str(it.Qty), str(it.UnitPrice), str(it.PurchaseDate), str(it.Note)];
+          }),
+        )
+      : '';
+    const replayPurchase = async (): Promise<unknown | null> => {
+      const row = await db
+        .prepare('SELECT payload_hash FROM purchase_idempotency WHERE key = ?')
+        .bind(idemKey)
+        .first<{ payload_hash: string }>();
+      if (!row) return null;
+      if (row.payload_hash !== idemHash) return fail(MISMATCH_MSG, 'IDEMPOTENCY_MISMATCH');
+      return { ok: true, replayed: true, message: 'บันทึกการจัดซื้อพัสดุเรียบร้อยแล้ว' };
+    };
+    if (idemKey) {
+      const prior = await replayPurchase();
+      if (prior) return prior;
+    }
     const actor = actorOf(ctx);
     const { results } = await db.prepare('SELECT id, code, name, unit_price, stock_qty FROM materials').all<Obj>();
     const byId = new Map(results.map((r) => [String(r.id), r]));
@@ -506,7 +530,23 @@ registerRpc('apiPurchaseMaterials', 'officer', (ctx, args) =>
       }
     }
 
-    if (stmts.length) await db.batch(stmts);
+    if (stmts.length) {
+      if (idemKey) {
+        stmts.push(
+          db.prepare('INSERT INTO purchase_idempotency (key, payload_hash, created_at) VALUES (?, ?, ?)').bind(idemKey, idemHash, now),
+        );
+      }
+      try {
+        await db.batch(stmts);
+      } catch (err) {
+        // คำขอซ้ำที่วิ่งพร้อมกัน: batch นี้ถูก rollback ทั้งก้อน สต็อกไม่ถูกบวกซ้ำ
+        if (idemKey && isUniqueViolation(err)) {
+          const prior = await replayPurchase();
+          if (prior) return prior;
+        }
+        throw err;
+      }
+    }
     return { ok: true, message: ['บันทึกการจัดซื้อพัสดุเรียบร้อยแล้ว', ...notes].join('\n') };
   }),
 );

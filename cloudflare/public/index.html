@@ -6531,6 +6531,7 @@ async function viewMaterials(){
     $('#buyDateTh').textContent = thaiDate(e.target.value);
   });
 
+  let buyIdemKey = newIdemKey_(); // อยู่แค่ในหน้านี้ (ฟอร์มจัดซื้อไม่มีแบบร่าง) ส่งซ้ำ/กดซ้ำจึงไม่บวกสต็อกสองครั้ง
   $('#frmBuy').addEventListener('submit', async e=>{
     e.preventDefault();
     const id  = $('#buyMat').value;
@@ -6548,9 +6549,13 @@ async function viewMaterials(){
       PurchaseDate: $('#buyDate').value,
       Note: 'จัดซื้อเพิ่ม',
       actor: S.user.Username
-    }]);
+    }], { IdempotencyKey: buyIdemKey });
     hideLoader();
-    if(!res.ok) return alertErr(res.message);
+    if(!res.ok){
+      if(res.code === 'IDEMPOTENCY_MISMATCH') buyIdemKey = newIdemKey_();
+      return alertErr(res.message);
+    }
+    buyIdemKey = newIdemKey_();
     await Swal.fire({ icon:'success', title:'สำเร็จ!', html: esc(res.message).replace(/\n/g, '<br>'), confirmButtonText:'ตกลง', confirmButtonColor:'#0284c7' });
     go('a-material', true);
   });
@@ -8849,6 +8854,12 @@ function clearDraftsOnLogout_(){
 }
 const REQ_DRAFT_TTL_MS = 30 * 60 * 1000; // 30 นาที
 
+/* Idempotency key: ส่งไปกับคำขอที่เขียนข้อมูล ถ้าหมดเวลาแล้วส่งซ้ำ เซิร์ฟเวอร์จะคืนผลเดิมแทนการบันทึกซ้ำ */
+function newIdemKey_(){
+  if(window.crypto && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  return 'k-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 12);
+}
+
 function clearReqDraft(){
   S.reqPersonnel = null;
   try { localStorage.removeItem(REQ_DRAFT_KEY()); }catch(e){}
@@ -8908,6 +8919,7 @@ function doSaveReqDraft_(){
     Department: $('#rDept')?.value || '',
     Purpose: $('#rPurpose')?.value || '',
     Note: '',
+    IdempotencyKey: S.reqIdemKey || '',
     items
   };
 
@@ -8948,6 +8960,7 @@ async function viewRequestForm(){
   S.cache.materials = r.data;
   S.reqItemSeq = 0;
   S.reqPersonnel = null;
+  S.reqIdemKey = newIdemKey_();
   const isAuthUser = Boolean(S.user && S.user.Role !== 'guest');
 
   c.innerHTML = `<div class="max-w-4xl mx-auto animate-fadeUp">${cardWrap('แบบฟอร์มขอเบิกพัสดุ','fa-file-pen', `
@@ -9219,6 +9232,8 @@ async function viewRequestForm(){
 
   if(draft && draft.data){
     const d = draft.data;
+    // ใช้ key เดิมของแบบร่าง: ถ้าครั้งก่อนหมดเวลาแต่บันทึกสำเร็จ การส่งซ้ำจะได้ใบเดิม ไม่ใช่ใบใหม่
+    if(d.IdempotencyKey) S.reqIdemKey = d.IdempotencyKey;
     if(!isAuthUser && d.PersonnelCode && $('#rPersonnelCode')){
       $('#rPersonnelCode').value = d.PersonnelCode;
       if(d.PersonnelVerified){
@@ -9749,7 +9764,10 @@ async function submitRequestInner(e){
   try{
 
     const autoApprove = Boolean($('#chkAutoApprove') && $('#chkAutoApprove').checked);
+    if(!S.reqIdemKey) S.reqIdemKey = newIdemKey_();
+    saveReqDraft(true); // เขียน key ลงแบบร่างทันทีก่อนส่ง เผื่อรีเฟรชระหว่างรอ
     const res = await api('apiCreateRequest', {
+      IdempotencyKey: S.reqIdemKey,
       PersonnelCode: (!isAuthUser && ((S.reqPersonnel && S.reqPersonnel.Code) || pCode)) || undefined,
       RequestDate: $('#rDate').value, Department: reqDept,
       UserID: (S.user && S.user.ID) || 'GUEST', FullName: reqName, Position: reqPos,
@@ -9758,8 +9776,16 @@ async function submitRequestInner(e){
       autoApprove
     });
     hideLoader();
-    if(!res.ok) return alertErr(res.message);
+    if(!res.ok){
+      if(res.code === 'IDEMPOTENCY_MISMATCH'){
+        // ใบก่อนหน้าอาจบันทึกแล้วแต่ฟอร์มถูกแก้: ออก key ใหม่ให้ส่งต่อได้หลังผู้ใช้ตรวจสอบ
+        S.reqIdemKey = newIdemKey_();
+        saveReqDraft(true);
+      }
+      return alertErr(res.message);
+    }
     clearReqDraft();
+    S.reqIdemKey = newIdemKey_();
     await alertOk(res.message);
     if(S.user && S.user.Role === 'guest'){
       go('g-track', true);

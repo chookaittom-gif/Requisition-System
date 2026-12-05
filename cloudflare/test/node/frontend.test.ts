@@ -464,4 +464,20 @@ describe('upload helpers (executed from the page source)', () => {
     expect(mqBlock).not.toBeNull();
     expect(mqBlock![0]).toContain('syncRowDisplay()');
   });
+
+  it('persists the idempotency key to the draft before calling apiCreateRequest and rotates it on success', () => {
+    const m = html.match(/async function submitRequestInner\(e\)[\s\S]*?\n\}/);
+    expect(m).not.toBeNull();
+    const body = m![0];
+    const saveIdx = body.indexOf('saveReqDraft(true);');
+    const callIdx = body.indexOf("api('apiCreateRequest'");
+    expect(saveIdx).toBeGreaterThan(-1);
+    expect(saveIdx).toBeLessThan(callIdx);
+    expect(body).toContain('IdempotencyKey: S.reqIdemKey');
+    expect(body).toContain("res.code === 'IDEMPOTENCY_MISMATCH'");
+    expect(body).toMatch(/clearReqDraft\(\);\s*S\.reqIdemKey = newIdemKey_\(\);/);
+    expect(html).toContain("IdempotencyKey: S.reqIdemKey || ''");
+    expect(html).toContain('if(d.IdempotencyKey) S.reqIdemKey = d.IdempotencyKey;');
+    expect(html).toContain('}], { IdempotencyKey: buyIdemKey });');
+  });
 });

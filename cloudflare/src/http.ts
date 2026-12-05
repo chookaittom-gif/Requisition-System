@@ -1,4 +1,4 @@
-export type FailCode = 'AUTH' | 'FORBIDDEN' | 'RATE_LIMIT' | 'VALIDATION';
+export type FailCode = 'AUTH' | 'FORBIDDEN' | 'RATE_LIMIT' | 'VALIDATION' | 'IDEMPOTENCY_MISMATCH';
 
 export type HeaderMap = Record<string, string | string[]>;
 

@@ -576,3 +576,57 @@ describe('lot allocations on approve / cancel', () => {
     expect((await lot('L2')).remaining_qty).toBe(8);
   });
 });
+
+describe('idempotency key on apiCreateRequest', () => {
+  const KEY = 'test-key-0000000000000001';
+  const items = [{ MaterialID: 'M-A', Qty: 2 }];
+
+  it('same key and payload twice: one request, same docNo', async () => {
+    const a = await createReq(items, { IdempotencyKey: KEY });
+    const b = await createReq(items, { IdempotencyKey: KEY });
+    expect(a.ok).toBe(true);
+    expect(b).toMatchObject({ ok: true, docNo: a.docNo, id: a.id, replayed: true });
+    expect(await rows('SELECT * FROM requests')).toHaveLength(1);
+  });
+
+  it('same key with a different payload: mismatch, no new row', async () => {
+    const a = await createReq(items, { IdempotencyKey: KEY });
+    const b = await createReq([{ MaterialID: 'M-A', Qty: 3 }], { IdempotencyKey: KEY });
+    expect(b.ok).toBe(false);
+    expect(b.code).toBe('IDEMPOTENCY_MISMATCH');
+    expect(b.message).toContain(a.docNo);
+    expect(await rows('SELECT * FROM requests')).toHaveLength(1);
+  });
+
+  it('concurrent calls with the same key write exactly one request', async () => {
+    const res = await Promise.all([1, 2, 3].map(() => createReq(items, { IdempotencyKey: KEY })));
+    expect(res.every((r) => r.ok)).toBe(true);
+    expect(new Set(res.map((r) => r.docNo)).size).toBe(1);
+    expect(await rows('SELECT * FROM requests')).toHaveLength(1);
+  });
+
+  it('auto-approve retry with the same key does not deduct stock twice', async () => {
+    const a = await createReq(items, { IdempotencyKey: KEY, autoApprove: true });
+    const b = await createReq(items, { IdempotencyKey: KEY, autoApprove: true });
+    expect(a.status).toBe('APPROVED');
+    expect(b).toMatchObject({ ok: true, docNo: a.docNo, status: 'APPROVED' });
+    expect(await stock('M-A')).toBe(8);
+  });
+
+  it('a deleted request (e.g. auto-approve rollback) frees the key: no phantom replay', async () => {
+    const a = await createReq(items, { IdempotencyKey: KEY });
+    await env.DB.prepare('DELETE FROM requests WHERE id = ?').bind(a.id).run();
+    const b = await createReq(items, { IdempotencyKey: KEY });
+    expect(b.ok).toBe(true);
+    expect(b.replayed).toBeUndefined();
+    expect(b.id).not.toBe(a.id);
+  });
+
+  it('rejects a malformed key and keeps keyless calls unchanged', async () => {
+    const bad = await createReq(items, { IdempotencyKey: 'x' });
+    expect(bad).toMatchObject({ ok: false, code: 'VALIDATION' });
+    expect((await createReq(items)).ok).toBe(true);
+    expect((await createReq(items)).ok).toBe(true);
+    expect(await rows('SELECT * FROM requests')).toHaveLength(2);
+  });
+});

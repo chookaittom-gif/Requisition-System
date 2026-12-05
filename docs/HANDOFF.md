@@ -20,7 +20,25 @@
 
 ---
 
-## 2.0000000000000 Session ล่าสุด (2026-12-06 Code Review: RPC Timeout Split Read/Write)
+## 2.0000000000000 Session ล่าสุด (2026-12-06 Idempotency Key กันส่งซ้ำ: ใบขอเบิก + จัดซื้อ)
+
+ต่อจาก timeout แยก read/write: แก้ถาวรด้วย idempotency key (ผ่าน grill-me: ขอบเขต 2 RPC, เก็บ key ในแบบร่าง, คำขอซ้ำคืนผลเดิม, ผูก key กับ hash ของเนื้อหา)
+- **Schema (`cloudflare/migrations/0015_idempotency_keys.sql`, additive):**
+  - `requests.idempotency_key`, `requests.idempotency_hash` (nullable) และ partial unique index `idx_requests_idempotency_key`: key อยู่บนแถวใบขอเบิกเอง การ `DELETE` ตอน rollback ของการอนุมัติอัตโนมัติ (สต็อกไม่พอ) จะลบ key ไปด้วย จึงไม่มีการ replay ผลสำเร็จปลอม
+  - ตารางใหม่ `purchase_idempotency (key PK, payload_hash, created_at)` แยกออกมา เพราะการจัดซื้อ 1 ครั้งเขียนหลายแถว `purchases` (ตารางนี้ยังไม่มีงานลบแถวเก่า แต่ขนาดโตตามจำนวนครั้งที่จัดซื้อเท่านั้น)
+- **Server:** `cloudflare/src/lib/idempotency.ts` (`readIdempotencyKey`, `payloadHash` = SHA-256 ของ payload ที่ normalize ฝั่งเซิร์ฟเวอร์), `FailCode` เพิ่ม `IDEMPOTENCY_MISMATCH`
+  - `apiCreateRequest`: รับ `IdempotencyKey` ใน payload และตรวจ key **ก่อน** `GUEST_LIMITER` (การส่งซ้ำไม่โดน RATE_LIMIT) เขียน key ใน batch เดียวกับ INSERT ถ้าคำขอที่วิ่งพร้อมกันชน UNIQUE ทั้ง batch จะ rollback แล้ว replay ผลของตัวที่ชนะ
+  - `apiPurchaseMaterials`: รับ `args[1] = { IdempotencyKey }` (optional) INSERT key อยู่ใน batch เดียวกับ purchases/lots/stock
+  - ไม่ส่ง key = พฤติกรรมเดิมทุกอย่าง
+- **Client (`cloudflare/public/index.html`):** `newIdemKey_()` ใช้ `crypto.randomUUID`
+  - ใบขอเบิก: `S.reqIdemKey` เก็บใน draft (`IdempotencyKey`) และกู้คืนจาก draft เรียก `saveReqDraft(true)` แบบ synchronous ก่อน `api('apiCreateRequest')` ออก key ใหม่เมื่อส่งสำเร็จหรือได้ `IDEMPOTENCY_MISMATCH`
+  - จัดซื้อ: `buyIdemKey` อยู่เฉพาะในหน้า (ไม่มี draft) ช่วยกันการกดซ้ำด้วย
+- **ตรวจ:** `npm run typecheck` ผ่าน และ `npm test` ผ่าน (12 files / 211 tests + 3 node files / 57 tests) รวม test คำขอพร้อมกัน 3 ตัวด้วย key เดียว ได้ใบเดียว/ล็อตเดียว
+- **ยังไม่ได้ทำ:** การ export D1 ก่อน migrate (`wrangler d1 export ims_db --remote`) ถูกระบบสิทธิ์บล็อก ผู้ใช้ต้องรันเอง
+
+---
+
+## 2.0000000000000 Session ก่อนหน้า (2026-12-06 Code Review: RPC Timeout Split Read/Write)
 
 รีวิวโค้ด 3 commit ล่าสุด (`HEAD~3..HEAD`) พบ 2 บั๊กที่มาจาก timeout 30 วินาทีที่เพิ่มใน `api()`
 - **บั๊ก 1 (สำคัญ):** `api()` ตัดทุก RPC ที่ 30 วินาที รวมถึงงานเขียน (`apiCreateRequest`, `apiPurchaseMaterials`, `apiImportPersonnel`, `apiFinishUpload` ฯลฯ) แต่การ abort ฝั่ง client ไม่ได้หยุด Worker ถ้างานช้าแต่บันทึกสำเร็จ ผู้ใช้จะเห็น "กรุณาลองใหม่" แล้วกดส่งซ้ำ ทำให้เกิดใบขอเบิกหรือรายการซื้อซ้ำ

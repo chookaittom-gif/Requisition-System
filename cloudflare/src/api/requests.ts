@@ -1,6 +1,7 @@
 import type { Env } from '../env';
 import { fail } from '../http';
 import { logAudit } from '../lib/audit';
+import { INVALID_KEY_MSG, MISMATCH_MSG, isUniqueViolation, payloadHash, readIdempotencyKey } from '../lib/idempotency';
 import { genId, nextDocNo } from '../lib/ids';
 import { toLegacy } from '../lib/rows';
 import { movementStmt } from '../lib/stock';
@@ -287,15 +288,66 @@ export function mapRequest(row: Obj): Obj {
 
 const actorOf = (ctx: Ctx): string => ctx.session?.username ?? '';
 
+/** Fields that define "the same request" for idempotency, normalized server-side. */
+function createRequestFingerprint(p: Obj): unknown {
+  const items = Array.isArray(p.items) ? p.items : [];
+  return {
+    date: str(p.RequestDate),
+    personnelCode: str(p.PersonnelCode),
+    fullName: str(p.FullName),
+    position: str(p.Position),
+    department: str(p.Department),
+    purpose: str(p.Purpose),
+    note: str(p.Note),
+    attachUrl: str(p.AttachUrl),
+    autoApprove: Boolean(p.autoApprove),
+    items: items.map((raw) => {
+      const it = asObj(raw);
+      return [str(it.MaterialID), str(it.Qty), str(it.Remark)];
+    }),
+  };
+}
+
+/** Replays the result of an earlier call with this key, or reports a payload mismatch. null = key unused. */
+async function replayCreateRequest(db: D1Database, key: string, hash: string): Promise<unknown | null> {
+  const row = await db
+    .prepare('SELECT id, doc_no, status, idempotency_hash FROM requests WHERE idempotency_key = ?')
+    .bind(key)
+    .first<{ id: string; doc_no: string; status: string; idempotency_hash: string }>();
+  if (!row) return null;
+  if (row.idempotency_hash !== hash) {
+    return fail(`${MISMATCH_MSG} (ใบขอเบิกเดิมเลขที่ ${row.doc_no})`, 'IDEMPOTENCY_MISMATCH');
+  }
+  const approved = row.status === 'APPROVED';
+  return {
+    ok: true,
+    id: row.id,
+    docNo: row.doc_no,
+    status: row.status,
+    replayed: true,
+    message: approved
+      ? `บันทึกและอนุมัติใบขอเบิกพัสดุเรียบร้อยแล้ว เลขที่ ${row.doc_no}`
+      : `บันทึกใบขอเบิกพัสดุเรียบร้อยแล้ว เลขที่ ${row.doc_no}`,
+  };
+}
+
 /* ============================== CREATE ============================== */
 registerRpc('apiCreateRequest', 'public', (ctx, args) =>
   guarded(async () => {
     const db = ctx.env.DB;
+    const p = asObj(args[0]);
+    const idemKey = readIdempotencyKey(p.IdempotencyKey);
+    if (idemKey === null) throw new ValidationError(INVALID_KEY_MSG);
+    const idemHash = idemKey ? await payloadHash(createRequestFingerprint(p)) : null;
+    // ก่อน rate limit: การส่งซ้ำหลัง timeout ต้องได้ผลเดิม ไม่ใช่ RATE_LIMIT
+    if (idemKey && idemHash) {
+      const prior = await replayCreateRequest(db, idemKey, idemHash);
+      if (prior) return prior;
+    }
     if (!ctx.session) {
       const { success } = await ctx.env.GUEST_LIMITER.limit({ key: ctx.ip });
       if (!success) return fail('ส่งคำขอบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่', 'RATE_LIMIT');
     }
-    const p = asObj(args[0]);
     const rawItems = Array.isArray(p.items) ? p.items : [];
     if (!rawItems.length) return fail('ไม่พบรายการพัสดุที่ถูกต้อง');
     if (rawItems.length > MAX_ITEMS) throw new ValidationError(`ขอเบิกได้ไม่เกิน ${MAX_ITEMS} รายการต่อใบ`);
@@ -366,12 +418,12 @@ registerRpc('apiCreateRequest', 'public', (ctx, args) =>
     checkFieldLengths({ fullName, position, department, purpose, note });
     for (const w of wanted) if ([...w.remark].length > FIELD_MAX.remark) throw new ValidationError(`หมายเหตุรายการยาวเกิน ${FIELD_MAX.remark} ตัวอักษร`);
 
-    await db.batch([
+    const createStmts = [
       db
         .prepare(
-          "INSERT INTO requests (id, doc_no, request_date, user_id, full_name, position, department, purpose, note, attach_url, status, reject_reason, approved_date, approved_by, total_amount, item_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', '', '', '', ?, ?, ?, ?)",
+          "INSERT INTO requests (id, doc_no, request_date, user_id, full_name, position, department, purpose, note, attach_url, status, reject_reason, approved_date, approved_by, total_amount, item_count, created_at, updated_at, idempotency_key, idempotency_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', '', '', '', ?, ?, ?, ?, ?, ?)",
         )
-        .bind(reqId, docNo, requestDate, userId, fullName, position, department, purpose, note, attachUrl, total, items.length, now, now),
+        .bind(reqId, docNo, requestDate, userId, fullName, position, department, purpose, note, attachUrl, total, items.length, now, now, idemKey || null, idemHash),
       ...items.map((i) =>
         db
           .prepare(
@@ -380,7 +432,17 @@ registerRpc('apiCreateRequest', 'public', (ctx, args) =>
           .bind(genId('RI'), reqId, i.m.id, i.m.code, i.m.name, i.m.unit, i.qty, i.m.unit_price, i.totalPrice, i.remark),
       ),
       logAudit(db, { action: 'CREATE', entity: 'Request', entityId: reqId, detail: docNo, actor: str(p.actor) }),
-    ]);
+    ];
+    try {
+      await db.batch(createStmts);
+    } catch (err) {
+      // คำขอซ้ำที่วิ่งพร้อมกัน: อีกตัว commit ไปแล้ว batch นี้ถูก rollback ทั้งก้อน → คืนผลของตัวที่ชนะ
+      if (idemKey && idemHash && isUniqueViolation(err)) {
+        const prior = await replayCreateRequest(db, idemKey, idemHash);
+        if (prior) return prior;
+      }
+      throw err;
+    }
 
     // ponytail: auto-approve directly on creation for admin/approver/officer when requested
     const userRole = String(ctx.session?.role || '').toLowerCase();

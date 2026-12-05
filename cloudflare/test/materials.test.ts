@@ -546,3 +546,32 @@ describe('purchase message, history and void', () => {
     expect(await rows('SELECT * FROM purchases')).toHaveLength(1);
   });
 });
+
+describe('idempotency key on apiPurchaseMaterials', () => {
+  it('same key twice adds stock and lot once; concurrent calls too', async () => {
+    await create({ StockQty: 0 });
+    const [m] = await rows('SELECT id FROM materials');
+    const list = [{ MaterialID: m.id, Qty: 5, UnitPrice: 20 }];
+    const opt = { IdempotencyKey: 'purchase-key-000000000001' };
+    const a = await rpc('apiPurchaseMaterials', [list, opt]);
+    const b = await rpc('apiPurchaseMaterials', [list, opt]);
+    expect(a.ok).toBe(true);
+    expect(b).toMatchObject({ ok: true, replayed: true });
+    const opt2 = { IdempotencyKey: 'purchase-key-000000000002' };
+    const c = await Promise.all([1, 2, 3].map(() => rpc('apiPurchaseMaterials', [list, opt2])));
+    expect(c.every((r) => r.ok)).toBe(true);
+    expect((await rows('SELECT stock_qty FROM materials'))[0].stock_qty).toBe(10);
+    expect(await rows('SELECT * FROM material_lots')).toHaveLength(2);
+    expect(await rows('SELECT * FROM purchases')).toHaveLength(2);
+  });
+
+  it('same key with a different payload is IDEMPOTENCY_MISMATCH', async () => {
+    await create({ StockQty: 0 });
+    const [m] = await rows('SELECT id FROM materials');
+    const opt = { IdempotencyKey: 'purchase-key-000000000003' };
+    await rpc('apiPurchaseMaterials', [[{ MaterialID: m.id, Qty: 5 }], opt]);
+    const b = await rpc('apiPurchaseMaterials', [[{ MaterialID: m.id, Qty: 6 }], opt]);
+    expect(b).toMatchObject({ ok: false, code: 'IDEMPOTENCY_MISMATCH' });
+    expect((await rows('SELECT stock_qty FROM materials'))[0].stock_qty).toBe(5);
+  });
+});
