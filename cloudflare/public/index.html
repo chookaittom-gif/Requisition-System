@@ -5209,13 +5209,12 @@ async function viewAuditLog(){
     return `<span class="px-2.5 py-1 rounded-full text-[11px] font-bold ${cls}">${esc(a)}</span>`;
   };
 
+  // เทียบเฉพาะ Username: ผู้ที่ล็อกอินถูกบันทึกเป็น username เสมอ (applyActor ฝั่งเซิร์ฟเวอร์)
+  // ส่วนผู้เบิกที่ไม่ล็อกอินถูกบันทึกเป็นชื่อที่กรอกเอง ถ้าเทียบ FullName ด้วย ชื่อที่ซ้ำกับเจ้าหน้าที่จะได้ป้ายผิด
   const findUser = (actor)=>{
     if(!actor || actor === '-') return null;
     const a = String(actor).toLowerCase();
-    return (S.cache.users || []).find(u =>
-      String(u.Username||'').toLowerCase() === a ||
-      String(u.FullName||'').toLowerCase() === a
-    ) || null;
+    return (S.cache.users || []).find(u => String(u.Username||'').toLowerCase() === a) || null;
   };
 
   const getActorRole = (actor, detail)=>{

@@ -480,4 +480,10 @@ describe('upload helpers (executed from the page source)', () => {
     expect(html).toContain('if(d.IdempotencyKey) S.reqIdemKey = d.IdempotencyKey;');
     expect(html).toContain('}], { IdempotencyKey: buyIdemKey });');
   });
+  it('audit log matches actors by Username only so a guest typing a staff full name gets the requester badge', () => {
+    const m = html.match(/const findUser = \(actor\)=>\{[\s\S]*?\n  \};/);
+    expect(m).not.toBeNull();
+    expect(m![0]).toContain("String(u.Username||'').toLowerCase() === a");
+    expect(m![0]).not.toContain('u.FullName');
+  });
 });
