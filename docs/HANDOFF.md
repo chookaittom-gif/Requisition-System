@@ -20,7 +20,19 @@
 
 ---
 
-## 2.0000000000000 Session ล่าสุด (2026-12-02 Fix Material Option data-stock Collision in addItemRow)
+## 2.0000000000000 Session ล่าสุด (2026-12-06 Code Review: RPC Timeout Split Read/Write)
+
+รีวิวโค้ด 3 commit ล่าสุด (`HEAD~3..HEAD`) พบ 2 บั๊กที่มาจาก timeout 30 วินาทีที่เพิ่มใน `api()`
+- **บั๊ก 1 (สำคัญ):** `api()` ตัดทุก RPC ที่ 30 วินาที รวมถึงงานเขียน (`apiCreateRequest`, `apiPurchaseMaterials`, `apiImportPersonnel`, `apiFinishUpload` ฯลฯ) แต่การ abort ฝั่ง client ไม่ได้หยุด Worker ถ้างานช้าแต่บันทึกสำเร็จ ผู้ใช้จะเห็น "กรุณาลองใหม่" แล้วกดส่งซ้ำ ทำให้เกิดใบขอเบิกหรือรายการซื้อซ้ำ
+  - **แก้:** `isReadOnly = /^api(Get|Track|Lookup|Login)/` ใช้ 30 วินาที ส่วนอื่นใช้ 120 วินาที และเมื่องานเขียน timeout ข้อความจะบอกว่า "ระบบอาจบันทึกข้อมูลแล้ว กรุณาตรวจสอบรายการก่อนลองใหม่" นอกจากนี้ error จาก network/timeout จะคืน `code:'NETWORK'` หรือ `code:'TIMEOUT'`
+- **บั๊ก 2 (nit):** เมื่อ `doLookupPersonnel_()` ล้มเหลวเพราะ network/timeout จะแสดงลิงก์ "คลิกเพื่อเพิ่มประวัติผู้เบิกใหม่" เหมือนกรณีไม่พบรหัส ซึ่งอาจทำให้ลงทะเบียนบุคลากรซ้ำ
+  - **แก้:** แยกกรณี `NETWORK`/`TIMEOUT` ให้แสดงเฉพาะข้อความ error และไม่แสดงปุ่มลงทะเบียน
+- **ไฟล์:** `cloudflare/public/index.html`, `cloudflare/test/node/frontend.test.ts` (เพิ่ม 2 regression tests)
+- **ตรวจ:** `npm test` ใน `cloudflare/` ผ่าน (12 files / 203 tests + 3 node files / 56 tests)
+
+---
+
+## 2.0000000000000 Session ก่อนหน้า (2026-12-02 Fix Material Option data-stock Collision in addItemRow)
 
 ผ่าน grill-me + ทดสอบบน Production (read-only) และ Local Dev: ผู้ขอเบิกเลือกพัสดุที่มีสต็อกคงเหลือ (เช่น `001-0005`, `001-0003`) แล้วกดส่งคำขอ ระบบแสดงข้อผิดพลาด `ไม่พบรายการพัสดุที่ถูกต้อง` และช่อง `คงเหลือ` แสดง `-`
 - **สาเหตุหลัก:** ใน `renderGroupedMaterialOptions()` (`cloudflare/public/index.html:1353`) `<option>` แต่ละตัวมี `data-stock="<StockQty>"` ส่วนใน `addItemRow()` (`cloudflare/public/index.html:9574,9603`) ใช้ global selector `$(`[data-stock="${i}"]`)` (`document.querySelector`) เมื่อ `<select>` มาก่อน `<input data-stock="${i}">` ใน DOM และมี `<option>` ที่มี `StockQty == i` (เช่น `001-0003` สต็อก `1` ในแถวที่ 1 หรือ `001-0005` สต็อก `2` ในแถวที่ 2) คำสั่งจึงจับ `<option>` แทน `<input>` ทำให้ (1) ช่อง `คงเหลือ` ว่าง (`-`) และ (2) `.value` ของ `<option>` นั้นถูกเขียนทับจาก `"M-..."` เป็นเลขสต็อก (`"1"`/`"2"`) เมื่อส่งไป `apiCreateRequest` (`cloudflare/src/api/requests.ts:335-336`) จึงหา `materials.id` ไม่พบและคืน `ไม่พบรายการพัสดุที่ถูกต้อง`; นอกจากนี้ `mq` (`input`) ยังไม่ล้าง `data-unit` เมื่อผลค้นหาว่างจนรีเซ็ตการเลือก

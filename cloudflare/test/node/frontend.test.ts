@@ -428,6 +428,26 @@ describe('upload helpers (executed from the page source)', () => {
     expect(apiMatch![0]).toContain("e.name === 'AbortError'");
   });
 
+  it('gives write RPCs a longer timeout than reads so a slow commit is not reported as failed and resubmitted', () => {
+    const apiMatch = html.match(/async function api\(fn, \.\.\.args\)[\s\S]*?\n\}/);
+    expect(apiMatch).not.toBeNull();
+    const body = apiMatch![0];
+    expect(body).toContain('const isReadOnly = /^api(Get|Track|Lookup|Login)/.test(fn);');
+    expect(body).toContain('isReadOnly ? 30000 : 120000');
+    expect(body).toContain("code:'TIMEOUT'");
+    expect(body).toContain("code:'NETWORK'");
+  });
+
+  it('does not offer personnel registration when lookup fails on network/timeout', () => {
+    const m = html.match(/async function doLookupPersonnel_\([\s\S]*?\n\}/);
+    expect(m).not.toBeNull();
+    const body = m![0];
+    const netIdx = body.indexOf("res.code === 'NETWORK' || res.code === 'TIMEOUT'");
+    const regIdx = body.indexOf('btnQuickRegisterPersonnel');
+    expect(netIdx).toBeGreaterThan(-1);
+    expect(netIdx).toBeLessThan(regIdx);
+  });
+
   it('scopes addItemRow inputs/spans by tag within rowEl to prevent <option data-stock> collision and clears unit on reset', () => {
     const addRowMatch = html.match(/function addItemRow\(selectedId = ''\)[\s\S]*?\n\}/);
     expect(addRowMatch).not.toBeNull();

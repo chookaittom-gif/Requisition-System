@@ -683,8 +683,11 @@ async function api(fn, ...args){
   }
 
   let json;
+  // อ่านอย่างเดียว: ตัดที่ 30 วินาที / งานเขียนข้อมูลหรืองานหนัก: ให้เวลา 120 วินาที
+  // (ยกเลิก fetch ไม่ได้หยุดงานฝั่ง Worker — ถ้าตัดเร็วเกิน ผู้ใช้อาจกดส่งซ้ำแล้วเกิดรายการซ้ำ)
+  const isReadOnly = /^api(Get|Track|Lookup|Login)/.test(fn);
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 30000);
+  const timer = setTimeout(() => ctrl.abort(), isReadOnly ? 30000 : 120000);
   try{
     const r = await fetch('/api/rpc/' + fn, {
       method: 'POST',
@@ -698,9 +701,11 @@ async function api(fn, ...args){
     catch(e){ return { ok:false, message:'เซิร์ฟเวอร์ตอบกลับผิดรูปแบบ กรุณาลองใหม่อีกครั้ง' }; }
   }catch(e){
     if(e && e.name === 'AbortError'){
-      return { ok:false, message:'การเชื่อมต่อใช้เวลานานเกินกำหนด กรุณาลองใหม่อีกครั้ง' };
+      return { ok:false, code:'TIMEOUT', message: isReadOnly
+        ? 'การเชื่อมต่อใช้เวลานานเกินกำหนด กรุณาลองใหม่อีกครั้ง'
+        : 'การเชื่อมต่อใช้เวลานานเกินกำหนด ระบบอาจบันทึกข้อมูลแล้ว กรุณาตรวจสอบรายการก่อนลองใหม่' };
     }
-    return { ok:false, message:'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ต' };
+    return { ok:false, code:'NETWORK', message:'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ต' };
   }finally{
     clearTimeout(timer);
   }
@@ -9342,6 +9347,19 @@ async function doLookupPersonnel_(codeOverride, silent = false){
     if(btnLookup){
       btnLookup.disabled = false;
       btnLookup.innerHTML = '<i class="fa-solid fa-magnifying-glass"></i> <span>ค้นหา</span>';
+    }
+
+    if(res && !res.ok && (res.code === 'NETWORK' || res.code === 'TIMEOUT')){
+      // ปัญหาการเชื่อมต่อ ไม่ใช่ "ไม่พบรหัส" — ห้ามเสนอให้ลงทะเบียนใหม่ (กันประวัติบุคลากรซ้ำ)
+      S.reqPersonnel = null;
+      if(badgeEl) badgeEl.classList.add('hidden');
+      if(msgEl){
+        msgEl.className = 'mt-2 text-xs font-medium text-rose-600 block animate-fadeUp';
+        msgEl.textContent = res.message;
+        msgEl.classList.remove('hidden');
+      }
+      if(!silent) toast('error', res.message);
+      return false;
     }
 
     if(!res || !res.ok){
