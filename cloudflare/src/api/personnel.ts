@@ -180,6 +180,16 @@ registerRpc('apiDeletePersonnel', 'admin', (ctx, args) =>
   })
 );
 
+function combineImportName(prefix: string, name: string): string {
+  const p = prefix.trim();
+  const n = name.trim();
+  if (!n) return '';
+  if (!p) return n;
+  if (n.toLowerCase().startsWith(p.toLowerCase())) return n;
+  const needsSpace = /^ว่าที่\s*ร\.ต\./i.test(p) || /\s/.test(p) || /^(?:Mr\.|Mrs\.|Ms\.|Miss|Dr\.)$/i.test(p);
+  return needsSpace ? `${p} ${n}` : `${p}${n}`;
+}
+
 registerRpc('apiImportPersonnel', 'admin', (ctx, args) =>
   guarded(async () => {
     const db = ctx.env.DB;
@@ -194,7 +204,9 @@ registerRpc('apiImportPersonnel', 'admin', (ctx, args) =>
 
     for (const r of rows) {
       const code = str(r.Code ?? r.code ?? r['รหัสบุคลากร'] ?? r['รหัส']);
-      const fullName = str(r.FullName ?? r.fullName ?? r.full_name ?? r['ชื่อ-นามสกุล'] ?? r['ชื่อ-สกุล'] ?? r['ชื่อ']);
+      const prefix = str(r.Prefix ?? r.prefix ?? r['คำนำหน้า'] ?? r['คำนำหน้าชื่อ']);
+      const rawName = str(r.FullName ?? r.fullName ?? r.full_name ?? r['ชื่อ-นามสกุล'] ?? r['ชื่อ-สกุล'] ?? r['ชื่อ']);
+      const fullName = combineImportName(prefix, rawName);
       if (!code || !fullName) continue;
 
       const position = str(r.Position ?? r.position ?? r['ตำแหน่ง']);

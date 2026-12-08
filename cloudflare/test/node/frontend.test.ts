@@ -486,4 +486,46 @@ describe('upload helpers (executed from the page source)', () => {
     expect(m![0]).toContain("String(u.Username||'').toLowerCase() === a");
     expect(m![0]).not.toContain('u.FullName');
   });
+
+  it('provides title prefix selector helpers with Thai official spacing, longest-match splitting, and all 4 target forms', () => {
+    for (const id of ['id="rPrefix"', 'id="pPrefix"', 'id="regPrefix"', 'id="editReqPrefix"']) {
+      expect(html).toContain(id);
+    }
+    expect(html).not.toContain('stripNamePrefix_');
+    expect(html).not.toContain('bindNamePrefixHint_');
+
+    // Extract pure prefix helper functions and evaluate them
+    const start = html.indexOf('const NAME_PREFIX_OPTIONS =');
+    const end = html.indexOf('function renderPrefixOptions_');
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const fnSrc = html.slice(start, end);
+    const helpers = new Function(`${fnSrc}; return { splitNamePrefix_, formatFullNameWithPrefix_, normalizeNamePrefix_ };`)();
+
+    expect(helpers.splitNamePrefix_('ผศ.ดร.สมชาย ใจดี')).toMatchObject({
+      hasPrefix: true,
+      prefix: 'ผศ.ดร.',
+      cleaned: 'สมชาย ใจดี',
+      isStandard: true,
+    });
+    expect(helpers.splitNamePrefix_('น.ส.สมหญิง ใจดี')).toMatchObject({
+      hasPrefix: true,
+      prefix: 'นางสาว',
+      cleaned: 'สมหญิง ใจดี',
+      isStandard: true,
+    });
+    expect(helpers.splitNamePrefix_('ว่าที่ ร.ต.หญิง สมหญิง ใจดี')).toMatchObject({
+      hasPrefix: true,
+      prefix: 'ว่าที่ ร.ต.หญิง',
+      cleaned: 'สมหญิง ใจดี',
+      isStandard: false,
+    });
+    expect(helpers.splitNamePrefix_('คุณากร ใจดี')).toMatchObject({ hasPrefix: false, cleaned: 'คุณากร ใจดี' });
+    expect(helpers.splitNamePrefix_('อรุณ ใจดี')).toMatchObject({ hasPrefix: false, cleaned: 'อรุณ ใจดี' });
+
+    expect(helpers.formatFullNameWithPrefix_('นาย', 'สมรักษ์ คำดี')).toBe('นายสมรักษ์ คำดี');
+    expect(helpers.formatFullNameWithPrefix_('ผศ.ดร.', 'สมชาย ใจดี')).toBe('ผศ.ดร.สมชาย ใจดี');
+    expect(helpers.formatFullNameWithPrefix_('ว่าที่ ร.ต.', 'สมชาย ใจดี')).toBe('ว่าที่ ร.ต. สมชาย ใจดี');
+    expect(helpers.formatFullNameWithPrefix_('นาย', 'นายสมรักษ์ คำดี')).toBe('นายสมรักษ์ คำดี');
+  });
 });

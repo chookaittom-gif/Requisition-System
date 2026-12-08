@@ -20,7 +20,24 @@
 
 ---
 
-## 2.00000000000000 Session ล่าสุด (2026-12-08 มาตรฐานช่องกรอกชื่อ-นามสกุล ไม่ต้องระบุคำนำหน้า + Soft Prefix Warning)
+## 2.000000000000000 Session ล่าสุด (2026-12-08 เพิ่มช่องเลือกคำนำหน้าชื่อ + ติดตั้ง Skill `karpathy-guidelines`)
+
+ผ่าน `/grill-me` (Q1–Q10) และเรียกใช้งาน `karpathy-guidelines`: เปลี่ยนจากแนวทางห้ามกรอกคำนำหน้าเป็นช่องเลือกคำนำหน้ามาตรฐานร่วมกับช่องชื่อ-สกุล โดยรวมเก็บในคอลัมน์ `full_name` เดิมเพื่อไม่ต้องทำ D1 Schema Migration
+- **ติดตั้ง Global Skill:**
+  - ติดตั้ง `karpathy-guidelines` จาก `multica-ai/andrej-karpathy-skills` ลงที่ `C:\Users\ADMIN\.agents\skills\karpathy-guidelines\SKILL.md`
+- **เปลี่ยนใน `cloudflare/public/index.html`:**
+  - แทนที่ `stripNamePrefix_` / `bindNamePrefixHint_` ด้วย helper ชุดกลาง `NAME_PREFIX_OPTIONS`, `normalizeNamePrefix_`, `splitNamePrefix_`, `formatFullNameWithPrefix_`, `renderPrefixOptions_`, `bindPrefixNameControl_`
+  - ชุดคำนำหน้า: `นาย`, `นาง`, `นางสาว`, `ดร.`, `อ.`, `ผศ.`, `ผศ.ดร.`, `รศ.`, `รศ.ดร.`, `ศ.`, `ศ.ดร.`, `ว่าที่ ร.ต.` + `อื่นๆ (ระบุเอง)` พร้อมจัดวรรคแบบเอกสารราชการไทย (ติดชื่อจริง ยกเว้น `ว่าที่ ร.ต.` และคำนำหน้าที่มีวรรค/ภาษาอังกฤษ)
+  - ครอบคลุม 4 จุด (`min-h-[44px]` ทุก input/select/ปุ่ม): ฟอร์มขอเบิกพัสดุ (`#rPrefix`/`#rName`), Modal เพิ่ม/แก้บุคลากร (`#pPrefix`/`#pFullName`), Modal เพิ่มประวัติผู้ขอเบิก (`#regPrefix`/`#regFullName`), Modal แก้ไขใบขอเบิก (`#editReqPrefix`/`#editReqName`) — คง `#uName` ในหน้าบัญชีผู้ใช้ระบบตามเดิม
+  - รองรับแยกคำนำหน้าอัตโนมัติเมื่อดึงรหัสบุคลากร/โหลดแก้ไข/กู้คืนแบบร่าง และไม่บล็อกการส่งใบเบิกกรณีรหัสบุคลากรเก่าใน `personnel` ที่ยังไม่มีคำนำหน้า
+  - ปุ่ม 1 คลิก **ย้ายไปช่องคำนำหน้า** เมื่อพบคำนำหน้าในช่องชื่อ + กันคำนำหน้าซ้ำตอนบันทึก และปรับตัวอย่างนำเข้า Excel/CSV ให้สอดคล้อง
+- **เปลี่ยนใน `cloudflare/src/api/personnel.ts`:**
+  - เพิ่ม `combineImportName` ใน `apiImportPersonnel` รองรับคอลัมน์เสริม `คำนำหน้า` / `Prefix` (optional) รวมกับชื่อโดยคงรูปแบบไฟล์ 4 คอลัมน์เดิมและกันคำนำหน้าซ้ำ
+- **ตรวจ:** `npm run typecheck` และ `npm test` ใน `cloudflare/` ผ่านครบ 100% (12 files / 212 tests + 3 node files / 59 tests; เพิ่ม test ใน `cloudflare/test/personnel.test.ts` และ `cloudflare/test/node/frontend.test.ts`)
+
+---
+
+## 2.00000000000000 Session ก่อนหน้า (2026-12-08 มาตรฐานช่องกรอกชื่อ-นามสกุล ไม่ต้องระบุคำนำหน้า + Soft Prefix Warning)
 
 ผ่าน `/grill-me`: ปรับ UX ช่องกรอกชื่อ-นามสกุลผู้ขอเบิกให้สั้น กระชับ บนมือถือไม่โดนตัด และเป็นมาตรฐานเดียวกันทั้งระบบ
 - **เปลี่ยนใน `cloudflare/public/index.html`:**

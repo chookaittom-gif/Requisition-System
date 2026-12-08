@@ -247,4 +247,23 @@ describe('personnel API', () => {
     ]);
     expect(missingRes.ok).toBe(false);
   });
+
+  it('apiImportPersonnel supports optional prefix column with Thai official spacing and duplicate guard', async () => {
+    const res = await adminRpc('apiImportPersonnel', [
+      [
+        { 'รหัสบุคลากร': 'IMP-1', 'ชื่อ-นามสกุล': 'ดร.สมชาย ใจดี', 'ตำแหน่ง': 'อาจารย์', 'หลักสูตร/ฝ่ายงาน': 'สาขาไอที' },
+        { 'รหัสบุคลากร': 'IMP-2', 'คำนำหน้า': 'นาย', 'ชื่อ-นามสกุล': 'สมรักษ์ คำดี', 'ตำแหน่ง': 'เจ้าหน้าที่', 'หลักสูตร/ฝ่ายงาน': 'ฝ่ายพัสดุ' },
+        { 'รหัสบุคลากร': 'IMP-3', 'คำนำหน้า': 'ว่าที่ ร.ต.', 'ชื่อ-นามสกุล': 'สมชาย ใจดี', 'ตำแหน่ง': 'เจ้าหน้าที่', 'หลักสูตร/ฝ่ายงาน': 'ฝ่ายพัสดุ' },
+        { 'รหัสบุคลากร': 'IMP-4', 'คำนำหน้า': 'ดร.', 'ชื่อ-นามสกุล': 'ดร.สมชาย ใจดี', 'ตำแหน่ง': 'อาจารย์', 'หลักสูตร/ฝ่ายงาน': 'สาขาไอที' },
+      ],
+    ]);
+    expect(res.ok).toBe(true);
+
+    const list = (await adminRpc('apiGetPersonnel', [])).data as Array<{ Code: string; FullName: string }>;
+    const byCode = new Map(list.map((r) => [r.Code, r.FullName]));
+    expect(byCode.get('IMP-1')).toBe('ดร.สมชาย ใจดี');
+    expect(byCode.get('IMP-2')).toBe('นายสมรักษ์ คำดี');
+    expect(byCode.get('IMP-3')).toBe('ว่าที่ ร.ต. สมชาย ใจดี');
+    expect(byCode.get('IMP-4')).toBe('ดร.สมชาย ใจดี');
+  });
 });

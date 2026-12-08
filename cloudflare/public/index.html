@@ -3830,9 +3830,14 @@ async function openEditReqModal(id){
         <div class="p-4 rounded-2xl bg-slate-50/70 border border-slate-200/80 space-y-3">
           <p class="text-xs font-bold text-slate-500 uppercase tracking-wider">ข้อมูลผู้ขอเบิกและรายละเอียด</p>
           <div class="grid sm:grid-cols-2 gap-3 text-sm">
-            <div>
-              <label class="block text-xs font-semibold text-slate-600 mb-1">ชื่อ-นามสกุล ผู้ขอเบิก <span class="text-rose2">*</span></label>
-              <input id="editReqName" value="${esc(q.FullName || '')}" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white focus:border-brand-500 outline-none transition">
+            <div class="sm:col-span-2">
+              <label class="block text-xs font-semibold text-slate-600 mb-1">คำนำหน้า / ชื่อ-นามสกุล ผู้ขอเบิก <span class="text-rose2">*</span></label>
+              <div class="grid grid-cols-1 sm:grid-cols-[170px_1fr] gap-2">
+                <select id="editReqPrefix" required aria-label="คำนำหน้าชื่อผู้ขอเบิก" class="w-full min-h-[44px] px-3 py-2.5 rounded-xl border border-slate-200 bg-white focus:border-brand-500 outline-none transition">${renderPrefixOptions_()}</select>
+                <input id="editReqName" value="" required placeholder="เช่น สมรักษ์ คำดี" class="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white focus:border-brand-500 outline-none transition">
+              </div>
+              <input id="editReqPrefixOther" maxlength="40" aria-label="ระบุคำนำหน้าชื่ออื่นๆ" placeholder="ระบุคำนำหน้า เช่น ว่าที่ ร.ต.หญิง, Mr." class="hidden mt-2 w-full sm:w-56 min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white focus:border-brand-500 outline-none transition">
+              <div id="editReqNamePrefixWarn" class="hidden" aria-live="polite"></div>
             </div>
             <div>
               <label class="block text-xs font-semibold text-slate-600 mb-1">ตำแหน่ง</label>
@@ -3903,6 +3908,14 @@ async function openEditReqModal(id){
       </button>
     `
   });
+
+  const editNameCtrl = bindPrefixNameControl_({
+    selectEl: $('#editReqPrefix'),
+    customEl: $('#editReqPrefixOther'),
+    nameEl: $('#editReqName'),
+    warnEl: $('#editReqNamePrefixWarn')
+  });
+  editNameCtrl.setFullName(q.FullName || '');
 
   $('#mCancelEdit').addEventListener('click', closeModal);
 
@@ -3982,14 +3995,18 @@ async function openEditReqModal(id){
   }
 
   $('#mSaveEdit').addEventListener('click', async () => {
-    const fullName = $('#editReqName').value.trim();
+    const nameCheck = editNameCtrl.validate();
+    if(!nameCheck.ok){
+      nameCheck.el?.focus();
+      return toast('warning', nameCheck.message);
+    }
+    const fullName = nameCheck.fullName;
     const position = $('#editReqPos').value.trim();
     const department = $('#editReqDept').value.trim();
     const requestDate = $('#editReqDate').value.trim();
     const purpose = $('#editReqPurpose').value.trim();
     const note = $('#editReqNote').value.trim();
 
-    if(!fullName) return toast('warning', 'กรุณาระบุชื่อผู้ขอเบิก');
     if(!department) return toast('warning', 'กรุณาระบุหลักสูตร/ฝ่ายงาน/โครงการ');
     if(!requestDate) return toast('warning', 'กรุณาระบุวันที่ขอเบิก');
     if(!purpose) return toast('warning', 'กรุณาระบุความจำเป็นต้องเบิกพัสดุเพื่อ');
@@ -7437,28 +7454,111 @@ function bindPersonnelRowEvents_(){
   });
 }
 
-function stripNamePrefix_(raw){
+const NAME_PREFIX_OPTIONS = ['นาย', 'นาง', 'นางสาว', 'ดร.', 'อ.', 'ผศ.', 'ผศ.ดร.', 'รศ.', 'รศ.ดร.', 'ศ.', 'ศ.ดร.', 'ว่าที่ ร.ต.'];
+const NAME_PREFIX_OTHER = '__OTHER__';
+
+function normalizeNamePrefix_(rawPrefix){
+  const p = String(rawPrefix || '').trim().replace(/\s+/g, ' ');
+  if(!p) return '';
+  if(/^น\.ส\.$/i.test(p)) return 'นางสาว';
+  if(/^ผู้ช่วยศาสตราจารย์(?:\s*ดร\.)?$/i.test(p)) return /ดร\./.test(p) ? 'ผศ.ดร.' : 'ผศ.';
+  if(/^รองศาสตราจารย์(?:\s*ดร\.)?$/i.test(p)) return /ดร\./.test(p) ? 'รศ.ดร.' : 'รศ.';
+  if(/^ศาสตราจารย์(?:\s*ดร\.)?$/i.test(p)) return /ดร\./.test(p) ? 'ศ.ดร.' : 'ศ.';
+  if(/^ผศ\.\s*ดร\.$/i.test(p)) return 'ผศ.ดร.';
+  if(/^รศ\.\s*ดร\.$/i.test(p)) return 'รศ.ดร.';
+  if(/^ศ\.\s*ดร\.$/i.test(p)) return 'ศ.ดร.';
+  if(/^อาจารย์$/i.test(p)) return 'อ.';
+  if(/^ว่าที่(?:\s*ร้อยตรี|\s*ร\.ต\.)$/i.test(p)) return 'ว่าที่ ร.ต.';
+  return p;
+}
+
+function splitNamePrefix_(raw){
   const text = String(raw || '').trim();
-  const re = /^(?:(?:ผู้ช่วยศาสตราจารย์|รองศาสตราจารย์|ศาสตราจารย์|ว่าที่ร้อยตรี|ว่าที่\s*ร\.ต\.|ผศ\.|รศ\.|ศ\.|ดร\.|อ\.|อาจารย์|นางสาว|นาง|นาย|น\.ส\.|คุณ\s+|Mr\.|Mrs\.|Ms\.|Miss\s+|Dr\.)\s*)+/i;
+  const re = /^(?:ผศ\.\s*ดร\.|รศ\.\s*ดร\.|ศ\.\s*ดร\.|ผู้ช่วยศาสตราจารย์(?:\s*ดร\.)?|รองศาสตราจารย์(?:\s*ดร\.)?|ศาสตราจารย์(?:\s*ดร\.)?|ว่าที่ร้อยตรีหญิง|ว่าที่\s*ร\.ต\.หญิง|ว่าที่ร้อยตรี|ว่าที่\s*ร\.ต\.|นางสาว|น\.ส\.|ผศ\.|รศ\.|ศ\.|ดร\.|อ\.|อาจารย์|นาง|นาย|คุณ\s+|Mrs\.|Miss\s+|Mr\.|Ms\.|Dr\.)\s*/i;
   const m = text.match(re);
-  if(!m) return { hasPrefix: false, prefix: '', cleaned: text };
+  if(!m) return { hasPrefix: false, prefix: '', rawPrefix: '', cleaned: text, isStandard: false };
+  const rawPrefix = m[0].trim();
+  const prefix = normalizeNamePrefix_(rawPrefix);
+  const cleaned = text.slice(m[0].length).trim();
   return {
     hasPrefix: true,
-    prefix: m[0],
-    cleaned: text.slice(m[0].length).trim()
+    prefix,
+    rawPrefix,
+    cleaned,
+    isStandard: NAME_PREFIX_OPTIONS.includes(prefix)
   };
 }
 
-function bindNamePrefixHint_(inputEl, warnEl){
-  if(!inputEl || !warnEl) return;
-  const render = () => {
-    if(inputEl.readOnly || inputEl.disabled){
+function formatFullNameWithPrefix_(prefix, name){
+  const p = String(prefix || '').trim();
+  let n = String(name || '').trim();
+  if(!n) return '';
+  if(!p) return n;
+  const sp = splitNamePrefix_(n);
+  if(sp.hasPrefix && sp.cleaned){
+    if(sp.prefix.toLowerCase() === p.toLowerCase() || NAME_PREFIX_OPTIONS.includes(sp.prefix)){
+      n = sp.cleaned;
+    }
+  } else if(n.toLowerCase().startsWith(p.toLowerCase())){
+    const rest = n.slice(p.length).trim();
+    if(rest) n = rest;
+  }
+  const needsSpace = /^ว่าที่/i.test(p) || /\s/.test(p) || /^(?:Mr\.|Mrs\.|Ms\.|Miss|Dr\.)$/i.test(p);
+  return needsSpace ? `${p} ${n}` : `${p}${n}`;
+}
+
+function renderPrefixOptions_(selected = ''){
+  const sel = normalizeNamePrefix_(selected);
+  const isCustom = !!sel && !NAME_PREFIX_OPTIONS.includes(sel);
+  return [
+    '<option value="">-- คำนำหน้า --</option>',
+    ...NAME_PREFIX_OPTIONS.map(o => `<option value="${esc(o)}" ${sel === o ? 'selected' : ''}>${esc(o)}</option>`),
+    `<option value="${NAME_PREFIX_OTHER}" ${isCustom ? 'selected' : ''}>อื่นๆ (ระบุเอง)</option>`
+  ].join('');
+}
+
+function bindPrefixNameControl_({ selectEl, customEl, nameEl, warnEl }){
+  const getPrefix = () => {
+    if(!selectEl) return '';
+    if(selectEl.value === NAME_PREFIX_OTHER) return (customEl?.value || '').trim();
+    return (selectEl.value || '').trim();
+  };
+
+  const syncCustomVisibility = () => {
+    if(!selectEl || !customEl) return;
+    const isOther = selectEl.value === NAME_PREFIX_OTHER;
+    customEl.classList.toggle('hidden', !isOther);
+    customEl.required = isOther && !selectEl.disabled;
+    if(!isOther) customEl.value = '';
+  };
+
+  const setPrefix = (rawPrefix) => {
+    if(!selectEl) return;
+    const p = normalizeNamePrefix_(rawPrefix);
+    if(!p){
+      selectEl.value = '';
+      syncCustomVisibility();
+      return;
+    }
+    if(NAME_PREFIX_OPTIONS.includes(p)){
+      selectEl.value = p;
+      syncCustomVisibility();
+    } else {
+      selectEl.value = NAME_PREFIX_OTHER;
+      syncCustomVisibility();
+      if(customEl) customEl.value = p;
+    }
+  };
+
+  const renderWarn = () => {
+    if(!nameEl || !warnEl) return;
+    if(nameEl.readOnly || nameEl.disabled || (selectEl && selectEl.disabled)){
       warnEl.classList.add('hidden');
       warnEl.innerHTML = '';
       return;
     }
-    const { hasPrefix, prefix, cleaned } = stripNamePrefix_(inputEl.value);
-    if(!hasPrefix){
+    const sp = splitNamePrefix_(nameEl.value);
+    if(!sp.hasPrefix){
       warnEl.classList.add('hidden');
       warnEl.innerHTML = '';
       return;
@@ -7466,23 +7566,106 @@ function bindNamePrefixHint_(inputEl, warnEl){
     warnEl.classList.remove('hidden');
     warnEl.innerHTML = `
       <div class="mt-1.5 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs flex flex-wrap items-center justify-between gap-2">
-        <span><i class="fa-solid fa-circle-info mr-1"></i>ไม่ต้องระบุคำนำหน้า (<b>${esc(prefix.trim())}</b>) สามารถกรอกชื่อจริงและนามสกุลได้เลย</span>
-        ${cleaned ? `<button type="button" class="btn-strip-prefix min-h-[44px] px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs transition cursor-pointer shrink-0">ตัดคำนำหน้าออก</button>` : ''}
+        <span><i class="fa-solid fa-circle-info mr-1"></i>พบคำนำหน้า (<b>${esc(sp.rawPrefix)}</b>) ในช่องชื่อ สามารถย้ายไปช่องคำนำหน้าได้</span>
+        ${sp.cleaned ? `<button type="button" class="btn-move-prefix min-h-[44px] px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs transition cursor-pointer shrink-0">ย้ายไปช่องคำนำหน้า</button>` : ''}
       </div>`;
-    const btn = warnEl.querySelector('.btn-strip-prefix');
+    const btn = warnEl.querySelector('.btn-move-prefix');
     if(btn){
       btn.addEventListener('click', () => {
-        inputEl.value = cleaned;
-        inputEl.dispatchEvent(new Event('input', { bubbles: true }));
-        inputEl.focus();
+        setPrefix(sp.prefix);
+        nameEl.value = sp.cleaned;
+        selectEl?.dispatchEvent(new Event('change', { bubbles: true }));
+        nameEl.dispatchEvent(new Event('input', { bubbles: true }));
+        nameEl.focus();
       });
     }
   };
-  if(!inputEl.dataset.prefixHintBound){
-    inputEl.dataset.prefixHintBound = '1';
-    inputEl.addEventListener('input', render);
+
+  if(selectEl && !selectEl.dataset.prefixCtrlBound){
+    selectEl.dataset.prefixCtrlBound = '1';
+    selectEl.addEventListener('change', syncCustomVisibility);
   }
-  render();
+  if(nameEl && !nameEl.dataset.prefixHintBound){
+    nameEl.dataset.prefixHintBound = '1';
+    nameEl.addEventListener('input', renderWarn);
+  }
+
+  const setFullName = (raw) => {
+    const text = String(raw || '').trim();
+    if(!text){
+      if(selectEl) selectEl.value = '';
+      syncCustomVisibility();
+      if(nameEl) nameEl.value = '';
+      renderWarn();
+      return;
+    }
+    const sp = splitNamePrefix_(text);
+    if(sp.hasPrefix){
+      setPrefix(sp.prefix);
+      if(nameEl) nameEl.value = sp.cleaned;
+    } else {
+      if(selectEl) selectEl.value = '';
+      syncCustomVisibility();
+      if(nameEl) nameEl.value = text;
+    }
+    renderWarn();
+  };
+
+  const setLocked = (locked) => {
+    const on = !!locked;
+    if(selectEl){
+      selectEl.disabled = on;
+      selectEl.classList.toggle('bg-slate-100', on);
+      selectEl.classList.toggle('text-slate-600', on);
+      selectEl.classList.toggle('cursor-not-allowed', on);
+    }
+    if(customEl){
+      customEl.readOnly = on;
+      customEl.classList.toggle('bg-slate-100', on);
+      customEl.classList.toggle('text-slate-600', on);
+      customEl.classList.toggle('cursor-not-allowed', on);
+    }
+    if(nameEl){
+      nameEl.readOnly = on;
+      nameEl.classList.toggle('bg-slate-100', on);
+      nameEl.classList.toggle('text-slate-600', on);
+      nameEl.classList.toggle('cursor-not-allowed', on);
+    }
+    syncCustomVisibility();
+    renderWarn();
+  };
+
+  const validate = () => {
+    const selVal = selectEl ? selectEl.value : '';
+    const prefix = getPrefix();
+    if(!selVal) return { ok: false, el: selectEl, message: 'กรุณาเลือกคำนำหน้าชื่อ' };
+    if(selVal === NAME_PREFIX_OTHER && !prefix) return { ok: false, el: customEl, message: 'กรุณาระบุคำนำหน้าชื่อ' };
+    const rawName = (nameEl?.value || '').trim();
+    if(!rawName) return { ok: false, el: nameEl, message: 'กรุณาระบุชื่อ-นามสกุล' };
+    const sp = splitNamePrefix_(rawName);
+    const pureName = sp.hasPrefix ? sp.cleaned : rawName;
+    if(pureName.split(/\s+/).filter(Boolean).length < 2){
+      return { ok: false, el: nameEl, message: 'กรุณาระบุทั้งชื่อจริงและนามสกุล (เช่น สมรักษ์ คำดี)' };
+    }
+    return {
+      ok: true,
+      fullName: formatFullNameWithPrefix_(prefix, rawName),
+      prefix,
+      name: pureName
+    };
+  };
+
+  syncCustomVisibility();
+  renderWarn();
+
+  return {
+    getPrefix,
+    getFullName: () => formatFullNameWithPrefix_(getPrefix(), nameEl?.value || ''),
+    setPrefix,
+    setFullName,
+    setLocked,
+    validate
+  };
 }
 
 function personnelModal(person){
@@ -7501,9 +7684,13 @@ function personnelModal(person){
           ${isEdit ? '<p class="text-[11px] text-slate-400 mt-1">รหัสบุคลากรไม่สามารถแก้ไขได้</p>' : ''}
         </div>
         <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1">ชื่อ - นามสกุล <span class="text-rose-500">*</span></label>
-          <input id="pFullName" value="${esc(p.FullName || '')}" required placeholder="เช่น สมรักษ์ คำดี" class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 bg-slate-50/60 focus:bg-white text-sm outline-none transition">
-          <p class="mt-1 text-[11px] text-slate-500">กรอกชื่อจริงและนามสกุล ไม่ต้องระบุคำนำหน้า (นาย/นาง/น.ส./ดร.)</p>
+          <label class="block text-xs font-bold text-slate-700 mb-1">คำนำหน้า / ชื่อ - นามสกุล <span class="text-rose-500">*</span></label>
+          <div class="grid grid-cols-1 sm:grid-cols-[160px_1fr] gap-2">
+            <select id="pPrefix" required aria-label="คำนำหน้าชื่อ" class="w-full min-h-[44px] px-3 py-2.5 rounded-2xl border border-slate-200 bg-slate-50/60 focus:bg-white text-sm outline-none transition">${renderPrefixOptions_()}</select>
+            <input id="pFullName" value="" required placeholder="เช่น สมรักษ์ คำดี" class="w-full min-h-[44px] px-3.5 py-2.5 rounded-2xl border border-slate-200 bg-slate-50/60 focus:bg-white text-sm outline-none transition">
+          </div>
+          <input id="pPrefixOther" maxlength="40" aria-label="ระบุคำนำหน้าชื่ออื่นๆ" placeholder="ระบุคำนำหน้า เช่น ว่าที่ ร.ต.หญิง, Mr." class="hidden mt-2 w-full sm:w-56 min-h-[44px] px-3.5 py-2.5 rounded-2xl border border-slate-200 bg-slate-50/60 focus:bg-white text-sm outline-none transition">
+          <p class="mt-1 text-[11px] text-slate-500">เลือกคำนำหน้า แล้วกรอกชื่อจริงและนามสกุล (เช่น สมรักษ์ คำดี)</p>
           <div id="pFullNamePrefixWarn" class="hidden" aria-live="polite"></div>
         </div>
         <div class="grid sm:grid-cols-2 gap-3">
@@ -7540,17 +7727,24 @@ function personnelModal(person){
       </form>`
   });
 
-  bindNamePrefixHint_($('#pFullName'), $('#pFullNamePrefixWarn'));
+  const pNameCtrl = bindPrefixNameControl_({
+    selectEl: $('#pPrefix'),
+    customEl: $('#pPrefixOther'),
+    nameEl: $('#pFullName'),
+    warnEl: $('#pFullNamePrefixWarn')
+  });
+  pNameCtrl.setFullName(p.FullName || '');
+
   $('#frmPersonnel').addEventListener('submit', async (e) => {
     e.preventDefault();
     const code = ($('#pCode')?.value || '').trim();
-    const fullName = ($('#pFullName')?.value || '').trim();
     if(!code) return toast('warning', 'กรุณาระบุรหัสบุคลากร');
-    if(!fullName) return toast('warning', 'กรุณาระบุชื่อ-นามสกุล');
-    if(fullName.split(/\s+/).filter(Boolean).length < 2){
-      $('#regFullName')?.focus();
-      return toast('warning', 'กรุณาระบุทั้งชื่อจริงและนามสกุล (เช่น สมรักษ์ คำดี)');
+    const nameCheck = pNameCtrl.validate();
+    if(!nameCheck.ok){
+      nameCheck.el?.focus();
+      return toast('warning', nameCheck.message);
     }
+    const fullName = nameCheck.fullName;
 
     const payload = {
       action: isEdit ? 'update' : 'create',
@@ -7593,9 +7787,13 @@ function registerPersonnelModal(prefillCode, onRegistered){
           <input id="regCode" type="text" inputmode="numeric" pattern="[0-9]*" value="${esc(defaultCode)}" required placeholder="เช่น 4216125 (ตัวเลขเท่านั้น)" class="w-full px-3.5 py-2.5 min-h-[44px] rounded-2xl border border-slate-200 bg-slate-50/60 focus:bg-white text-sm outline-none transition font-medium">
         </div>
         <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1">ชื่อ - นามสกุล <span class="text-rose-500">*</span></label>
-          <input id="regFullName" required placeholder="เช่น สมรักษ์ คำดี" class="w-full px-3.5 py-2.5 min-h-[44px] rounded-2xl border border-slate-200 bg-slate-50/60 focus:bg-white text-sm outline-none transition">
-          <p class="mt-1 text-[11px] text-slate-500">กรอกชื่อจริงและนามสกุล ไม่ต้องระบุคำนำหน้า (นาย/นาง/น.ส./ดร.)</p>
+          <label class="block text-xs font-bold text-slate-700 mb-1">คำนำหน้า / ชื่อ - นามสกุล <span class="text-rose-500">*</span></label>
+          <div class="grid grid-cols-1 sm:grid-cols-[160px_1fr] gap-2">
+            <select id="regPrefix" required aria-label="คำนำหน้าชื่อ" class="w-full min-h-[44px] px-3 py-2.5 rounded-2xl border border-slate-200 bg-slate-50/60 focus:bg-white text-sm outline-none transition">${renderPrefixOptions_()}</select>
+            <input id="regFullName" required placeholder="เช่น สมรักษ์ คำดี" class="w-full min-h-[44px] px-3.5 py-2.5 rounded-2xl border border-slate-200 bg-slate-50/60 focus:bg-white text-sm outline-none transition">
+          </div>
+          <input id="regPrefixOther" maxlength="40" aria-label="ระบุคำนำหน้าชื่ออื่นๆ" placeholder="ระบุคำนำหน้า เช่น ว่าที่ ร.ต.หญิง, Mr." class="hidden mt-2 w-full sm:w-56 min-h-[44px] px-3.5 py-2.5 rounded-2xl border border-slate-200 bg-slate-50/60 focus:bg-white text-sm outline-none transition">
+          <p class="mt-1 text-[11px] text-slate-500">เลือกคำนำหน้า แล้วกรอกชื่อจริงและนามสกุล (เช่น สมรักษ์ คำดี)</p>
           <div id="regFullNamePrefixWarn" class="hidden" aria-live="polite"></div>
         </div>
         <div>
@@ -7627,7 +7825,12 @@ function registerPersonnelModal(prefillCode, onRegistered){
       </form>`
   });
 
-  bindNamePrefixHint_($('#regFullName'), $('#regFullNamePrefixWarn'));
+  const regNameCtrl = bindPrefixNameControl_({
+    selectEl: $('#regPrefix'),
+    customEl: $('#regPrefixOther'),
+    nameEl: $('#regFullName'),
+    warnEl: $('#regFullNamePrefixWarn')
+  });
 
   const regCodeInp = $('#regCode');
   if(regCodeInp){
@@ -7639,17 +7842,17 @@ function registerPersonnelModal(prefillCode, onRegistered){
   $('#frmRegisterPersonnel').addEventListener('submit', async (e) => {
     e.preventDefault();
     const code = ($('#regCode')?.value || '').trim();
-    const fullName = ($('#regFullName')?.value || '').trim();
     const position = ($('#regPosition')?.value || '').trim();
     const department = ($('#regDepartment')?.value || '').trim();
 
     if(!code) return toast('warning', 'กรุณาระบุรหัสบุคลากร');
     if(!/^\d+$/.test(code)) return toast('warning', 'รหัสบุคลากรต้องเป็นตัวเลขเท่านั้น (เช่น 4216125)');
-    if(!fullName) return toast('warning', 'กรุณาระบุชื่อ-นามสกุล');
-    if(fullName.split(/\s+/).filter(Boolean).length < 2){
-      $('#regFullName')?.focus();
-      return toast('warning', 'กรุณาระบุทั้งชื่อจริงและนามสกุล (เช่น สมรักษ์ คำดี)');
+    const nameCheck = regNameCtrl.validate();
+    if(!nameCheck.ok){
+      nameCheck.el?.focus();
+      return toast('warning', nameCheck.message);
     }
+    const fullName = nameCheck.fullName;
     if(!position) return toast('warning', 'กรุณาระบุตำแหน่ง');
     if(!department) return toast('warning', 'กรุณาระบุหลักสูตร / ฝ่ายงาน / โครงการ');
 
@@ -7748,9 +7951,9 @@ function downloadPersonnelTemplate_(){
       headerRow.alignment = { vertical: 'middle', horizontal: 'center' };
       headerRow.height = 26;
 
-      ws.addRow(['EMP001', 'สมชาย ใจดี', 'อาจารย์', 'สาขาวิชาเทคโนโลยีสารสนเทศ', 1]);
-      ws.addRow(['EMP002', 'สมศรี สดใส', 'เจ้าหน้าที่', 'ฝ่ายงานส่งเสริมวิชาการและงานทะเบียน', 1]);
-      ws.addRow(['EMP003', 'รักชาติ ยิ่งชีพ', 'อาจารย์', 'สาขาวิชาธุรกิจการบิน', 1]);
+      ws.addRow(['EMP001', 'ดร.สมชาย ใจดี', 'อาจารย์', 'สาขาวิชาเทคโนโลยีสารสนเทศ', 1]);
+      ws.addRow(['EMP002', 'นางสาวสมศรี สดใส', 'เจ้าหน้าที่', 'ฝ่ายงานส่งเสริมวิชาการและงานทะเบียน', 1]);
+      ws.addRow(['EMP003', 'ผศ.ดร.รักชาติ ยิ่งชีพ', 'อาจารย์', 'สาขาวิชาธุรกิจการบิน', 1]);
 
       await saveExcelWorkbook(wb, 'แม่แบบนำเข้าบุคลากร.xlsx');
     } catch (err) {
@@ -7761,9 +7964,9 @@ function downloadPersonnelTemplate_(){
 
 function downloadPersonnelCsvFallback_(){
   const header = 'รหัสบุคลากร,ชื่อ-นามสกุล,ตำแหน่ง,หลักสูตร/ฝ่ายงาน,สถานะ\n';
-  const sample1 = 'EMP001,สมชาย ใจดี,อาจารย์,สาขาวิชาเทคโนโลยีสารสนเทศ,1\n';
-  const sample2 = 'EMP002,สมศรี สดใส,เจ้าหน้าที่,ฝ่ายงานส่งเสริมวิชาการและงานทะเบียน,1\n';
-  const sample3 = 'EMP003,รักชาติ ยิ่งชีพ,อาจารย์,สาขาวิชาธุรกิจการบิน,1\n';
+  const sample1 = 'EMP001,ดร.สมชาย ใจดี,อาจารย์,สาขาวิชาเทคโนโลยีสารสนเทศ,1\n';
+  const sample2 = 'EMP002,นางสาวสมศรี สดใส,เจ้าหน้าที่,ฝ่ายงานส่งเสริมวิชาการและงานทะเบียน,1\n';
+  const sample3 = 'EMP003,ผศ.ดร.รักชาติ ยิ่งชีพ,อาจารย์,สาขาวิชาธุรกิจการบิน,1\n';
   const csvContent = '\uFEFF' + header + sample1 + sample2 + sample3;
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
@@ -7793,7 +7996,7 @@ function importPersonnelModal(){
               <i class="fa-solid fa-file-excel"></i> ดาวน์โหลดแม่แบบ Excel
             </button>
           </p>
-          <p>คอลัมน์: <b>รหัสบุคลากร</b>, <b>ชื่อ-นามสกุล</b>, <b>ตำแหน่ง</b>, <b>หลักสูตร/ฝ่ายงาน</b>, <b>สถานะ</b> (1=ใช้งาน, 0=ปิดใช้งาน)</p>
+          <p>คอลัมน์: <b>รหัสบุคลากร</b>, <b>ชื่อ-นามสกุล</b> (ใส่คำนำหน้าในชื่อได้เลย หรือแยกคอลัมน์ <b>คำนำหน้า</b> เสริม), <b>ตำแหน่ง</b>, <b>หลักสูตร/ฝ่ายงาน</b>, <b>สถานะ</b> (1=ใช้งาน, 0=ปิดใช้งาน)</p>
           <p class="mt-1 text-slate-500">* หากมีรหัสเดิมอยู่แล้วในระบบ ข้อมูลจะถูกอัปเดตอัตโนมัติ (Upsert)</p>
         </div>
 
@@ -7804,7 +8007,7 @@ function importPersonnelModal(){
 
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">หรือ วางข้อความ CSV โดยตรง</label>
-          <textarea id="txtCsvPersonnel" rows="6" placeholder="รหัสบุคลากร,ชื่อ-นามสกุล,ตำแหน่ง,หลักสูตร/ฝ่ายงาน&#10;EMP001,สมชาย ใจดี,อาจารย์,สาขาวิชาเทคโนโลยีสารสนเทศ&#10;EMP002,สมศรี สดใส,เจ้าหน้าที่,ฝ่ายงานส่งเสริมวิชาการและงานทะเบียน" class="w-full p-3 font-mono text-xs rounded-2xl border border-slate-200 bg-slate-50/60 focus:bg-white outline-none transition"></textarea>
+          <textarea id="txtCsvPersonnel" rows="6" placeholder="รหัสบุคลากร,ชื่อ-นามสกุล,ตำแหน่ง,หลักสูตร/ฝ่ายงาน&#10;EMP001,ดร.สมชาย ใจดี,อาจารย์,สาขาวิชาเทคโนโลยีสารสนเทศ&#10;EMP002,นางสาวสมศรี สดใส,เจ้าหน้าที่,ฝ่ายงานส่งเสริมวิชาการและงานทะเบียน" class="w-full p-3 font-mono text-xs rounded-2xl border border-slate-200 bg-slate-50/60 focus:bg-white outline-none transition"></textarea>
         </div>
 
         <div id="importPreview" class="hidden p-3 rounded-xl bg-slate-50 text-xs text-slate-600"></div>
@@ -8977,7 +9180,8 @@ function doSaveReqDraft_(){
     PersonnelVerified: !!S.reqPersonnel,
     Date: $('#rDate')?.value || '',
     Position: $('#rPos')?.value || '',
-    FullName: $('#rName')?.value || '',
+    Prefix: S.reqNameCtrl ? S.reqNameCtrl.getPrefix() : '',
+    FullName: S.reqNameCtrl ? S.reqNameCtrl.getFullName() : ($('#rName')?.value || ''),
     Department: $('#rDept')?.value || '',
     Purpose: $('#rPurpose')?.value || '',
     Note: '',
@@ -8991,7 +9195,7 @@ function doSaveReqDraft_(){
     (data.Purpose && data.Purpose.trim() && data.Purpose.trim() !== PURPOSE_DEFAULT) ||
     (data.Note && data.Note.trim()) ||
     (items.length > 0 && items.some(it => it.MaterialID || parseFloat(it.Qty) > 0 || (it.Remark && it.Remark.trim()))) ||
-    ($('#rName') && !$('#rName').readOnly && data.FullName && data.FullName.trim()) ||
+    ($('#rName') && !$('#rName').readOnly && ((data.FullName && data.FullName.trim()) || (data.Prefix && data.Prefix.trim()))) ||
     ($('#rPos') && !$('#rPos').readOnly && data.Position && data.Position.trim())
   );
 
@@ -9022,6 +9226,7 @@ async function viewRequestForm(){
   S.cache.materials = r.data;
   S.reqItemSeq = 0;
   S.reqPersonnel = null;
+  S.reqNameCtrl = null;
   S.reqIdemKey = newIdemKey_();
   const isAuthUser = Boolean(S.user && S.user.Role !== 'guest');
 
@@ -9128,9 +9333,13 @@ async function viewRequestForm(){
           </select></div>
       </div>
 
-      <div><label for="rName" class="block text-sm font-bold text-slate-700 mb-1.5">ชื่อ - สกุล <span class="text-rose2">*</span></label>
-        <input id="rName" required maxlength="100" autocomplete="name" placeholder="เช่น สมรักษ์ คำดี" class="w-full px-4 py-3 rounded-2xl border border-slate-200 bg-slate-50/60 focus:bg-white transition">
-        <p class="mt-1 text-xs text-slate-500">กรอกชื่อจริงและนามสกุล ไม่ต้องระบุคำนำหน้า (นาย/นาง/น.ส./ดร.)</p>
+      <div><label for="rName" class="block text-sm font-bold text-slate-700 mb-1.5">คำนำหน้า / ชื่อ - สกุล <span class="text-rose2">*</span></label>
+        <div class="grid grid-cols-1 sm:grid-cols-[175px_1fr] gap-2.5">
+          <select id="rPrefix" required aria-label="คำนำหน้าชื่อ" class="w-full min-h-[44px] px-3.5 py-3 rounded-2xl border border-slate-200 bg-slate-50/60 focus:bg-white transition">${renderPrefixOptions_()}</select>
+          <input id="rName" required maxlength="100" autocomplete="name" placeholder="เช่น สมรักษ์ คำดี" class="w-full min-h-[44px] px-4 py-3 rounded-2xl border border-slate-200 bg-slate-50/60 focus:bg-white transition">
+        </div>
+        <input id="rPrefixOther" maxlength="40" aria-label="ระบุคำนำหน้าชื่ออื่นๆ" placeholder="ระบุคำนำหน้า เช่น ว่าที่ ร.ต.หญิง, Mr." class="hidden mt-2 w-full sm:w-64 min-h-[44px] px-4 py-3 rounded-2xl border border-slate-200 bg-slate-50/60 focus:bg-white transition text-sm">
+        <p class="mt-1 text-xs text-slate-500">เลือกคำนำหน้า แล้วกรอกชื่อจริงและนามสกุล (เช่น สมรักษ์ คำดี)</p>
         <div id="rNamePrefixWarn" class="hidden" aria-live="polite"></div>
       </div>
 
@@ -9291,6 +9500,15 @@ async function viewRequestForm(){
     });
   });
 
+  S.reqNameCtrl = !isAuthUser && $('#rPrefix') && $('#rName')
+    ? bindPrefixNameControl_({
+        selectEl: $('#rPrefix'),
+        customEl: $('#rPrefixOther'),
+        nameEl: $('#rName'),
+        warnEl: $('#rNamePrefixWarn')
+      })
+    : null;
+
   // ponytail: Restore draft if exists and not expired
   const draft = loadReqDraft();
   let draftRestored = false;
@@ -9310,7 +9528,10 @@ async function viewRequestForm(){
       if($('#rDateTh')) $('#rDateTh').textContent = thaiDate(d.Date);
     }
     if(!isAuthUser && $('#rPos') && !$('#rPos').readOnly && d.Position) $('#rPos').value = d.Position;
-    if(!isAuthUser && $('#rName') && !$('#rName').readOnly && d.FullName) $('#rName').value = d.FullName;
+    if(!isAuthUser && S.reqNameCtrl && $('#rName') && !$('#rName').readOnly){
+      if(d.FullName) S.reqNameCtrl.setFullName(d.FullName);
+      else if(d.Prefix) S.reqNameCtrl.setPrefix(d.Prefix);
+    }
     if($('#rDept') && d.Department){
       const el = $('#rDept');
       if(el.tagName === 'SELECT'){
@@ -9381,8 +9602,7 @@ async function viewRequestForm(){
   $('#rPurposeSel').addEventListener('change', onPurposeSelect_);
   if(!$('#rPurpose').value) setPurposeUi_(PURPOSE_DEFAULT);
 
-  // Bind prefix hint and draft save events
-  bindNamePrefixHint_($('#rName'), $('#rNamePrefixWarn'));
+  // Bind draft save events
   $('#frmReq').addEventListener('input', () => saveReqDraft(false));
   $('#frmReq').addEventListener('change', () => saveReqDraft(false));
 
@@ -9491,12 +9711,17 @@ function applyPersonnelToReqForm_(p){
   const msgEl = $('#personnelMsg');
 
   // 1. Fill and lock FullName
-  const nameInp = $('#rName');
-  if(nameInp){
-    nameInp.value = p.FullName;
-    nameInp.readOnly = true;
-    nameInp.classList.add('bg-slate-100', 'text-slate-600', 'cursor-not-allowed');
-    nameInp.dispatchEvent(new Event('input'));
+  if(S.reqNameCtrl){
+    S.reqNameCtrl.setFullName(p.FullName || '');
+    S.reqNameCtrl.setLocked(true);
+  } else {
+    const nameInp = $('#rName');
+    if(nameInp){
+      nameInp.value = p.FullName;
+      nameInp.readOnly = true;
+      nameInp.classList.add('bg-slate-100', 'text-slate-600', 'cursor-not-allowed');
+      nameInp.dispatchEvent(new Event('input'));
+    }
   }
 
   // 2. Fill and lock Position
@@ -9583,17 +9808,22 @@ function doClearPersonnel_(){
   if(msgEl) msgEl.classList.add('hidden');
 
   // Reset Name
-  const nameInp = $('#rName');
-  if(nameInp){
-    if(S.user && S.user.Role !== 'guest' && S.user.FullName){
-      nameInp.value = S.user.FullName;
-      nameInp.readOnly = true;
-    } else {
-      nameInp.value = '';
-      nameInp.readOnly = false;
-      nameInp.classList.remove('bg-slate-100', 'text-slate-600', 'cursor-not-allowed');
+  if(S.reqNameCtrl && !(S.user && S.user.Role !== 'guest' && S.user.FullName)){
+    S.reqNameCtrl.setFullName('');
+    S.reqNameCtrl.setLocked(false);
+  } else {
+    const nameInp = $('#rName');
+    if(nameInp){
+      if(S.user && S.user.Role !== 'guest' && S.user.FullName){
+        nameInp.value = S.user.FullName;
+        nameInp.readOnly = true;
+      } else {
+        nameInp.value = '';
+        nameInp.readOnly = false;
+        nameInp.classList.remove('bg-slate-100', 'text-slate-600', 'cursor-not-allowed');
+      }
+      nameInp.dispatchEvent(new Event('input'));
     }
-    nameInp.dispatchEvent(new Event('input'));
   }
 
   // Reset Position
@@ -9813,15 +10043,29 @@ async function submitRequestInner(e){
     return;
   }
 
-  const reqName = (isAuthUser && S.user.FullName) || (S.reqPersonnel && S.reqPersonnel.FullName) || ($('#rName') && $('#rName').value.trim()) || '';
-  if(!reqName) {
-    focusAndScroll($('#rName'), 'กรุณากรอกชื่อ-นามสกุลผู้ขอเบิก');
-    return;
-  }
-  const nameParts = reqName.split(/\s+/).filter(Boolean);
-  if(nameParts.length < 2){
-    focusAndScroll($('#rName'), 'กรุณาระบุชื่อและนามสกุลเต็ม (เช่น สมรักษ์ คำดี)');
-    return;
+  let reqName = '';
+  if(isAuthUser && S.user.FullName){
+    reqName = S.user.FullName;
+  } else if(S.reqPersonnel && S.reqPersonnel.FullName){
+    reqName = S.reqPersonnel.FullName;
+  } else if(S.reqNameCtrl){
+    const nameCheck = S.reqNameCtrl.validate();
+    if(!nameCheck.ok){
+      focusAndScroll(nameCheck.el, nameCheck.message);
+      return;
+    }
+    reqName = nameCheck.fullName;
+  } else {
+    reqName = ($('#rName') && $('#rName').value.trim()) || '';
+    if(!reqName) {
+      focusAndScroll($('#rName'), 'กรุณากรอกชื่อ-นามสกุลผู้ขอเบิก');
+      return;
+    }
+    const nameParts = reqName.split(/\s+/).filter(Boolean);
+    if(nameParts.length < 2){
+      focusAndScroll($('#rName'), 'กรุณาระบุชื่อและนามสกุลเต็ม (เช่น สมรักษ์ คำดี)');
+      return;
+    }
   }
 
   const cfm = await Swal.fire({ icon:'question', title:'ยืนยันส่งใบขอเบิก?', html:'รายการทั้งหมด '+items.length+' รายการ<br>ความจำเป็น: <b>'+esc(purposeVal)+'</b><br><span class="text-sm">เมื่อส่งแล้วจะได้เลขที่ใบขอเบิกสำหรับติดตามสถานะ</span>',
