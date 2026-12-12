@@ -7306,6 +7306,9 @@ async function viewPersonnel(){
     const r = await api('apiGetPersonnel');
     if(!r || !r.ok) return (c.innerHTML = emptyBox((r && r.message) || 'โหลดรายชื่อบุคลากรไม่สำเร็จ'));
     S.cache.personnel = r.data || [];
+    S.personnelPage = S.personnelPage || 1;
+    S.personnelPageSize = S.personnelPageSize || 10;
+    if (typeof S.personnelSearch !== 'string') S.personnelSearch = '';
     const list = S.cache.personnel;
 
     const total = list.length;
@@ -7339,14 +7342,64 @@ async function viewPersonnel(){
           <div class="mb-4">
             <div class="relative">
               <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm"></i>
-              <input id="txtPersonnelSearch" placeholder="ค้นหารหัสบุคลากร, ชื่อ - นามสกุล, ตำแหน่ง หรือหลักสูตร..." class="w-full pl-10 pr-4 py-2.5 min-h-[44px] rounded-2xl border border-slate-200 bg-slate-50/60 focus:bg-white text-sm outline-none transition">
+              <input id="txtPersonnelSearch" value="${esc(S.personnelSearch)}" placeholder="ค้นหารหัสบุคลากร, ชื่อ - นามสกุล, ตำแหน่ง หรือหลักสูตร..." class="w-full pl-10 pr-4 py-2.5 min-h-[44px] rounded-2xl border border-slate-200 bg-slate-50/60 focus:bg-white text-sm outline-none transition">
             </div>
           </div>
-          <div id="personnelTableContainer" class="overflow-x-auto">
-            ${renderPersonnelTable_(list)}
-          </div>
+          <div id="personnelTableContainer"></div>
         </div>
       </div>`;
+
+    const renderPersonnelSection = () => {
+      const container = $('#personnelTableContainer');
+      if (!container) return;
+      const q = String(S.personnelSearch || '').trim().toLowerCase();
+      const filtered = (S.cache.personnel || []).filter(p =>
+        !q ||
+        String(p.Code || '').toLowerCase().includes(q) ||
+        String(p.FullName || '').toLowerCase().includes(q) ||
+        String(p.Position || '').toLowerCase().includes(q) ||
+        String(p.Department || '').toLowerCase().includes(q)
+      );
+
+      if (!filtered.length) {
+        container.innerHTML = `<div class="py-12 text-center text-slate-400 text-sm">
+          <i class="fa-solid fa-id-badge text-3xl mb-2 block opacity-40"></i>
+          ${q ? 'ไม่พบข้อมูลบุคลากรที่ตรงกับคำค้นหา' : 'ยังไม่มีข้อมูลบุคลากรในระบบ (สามารถกดปุ่ม "เพิ่มบุคลากรใหม่" หรือ "นำเข้าไฟล์ CSV")'}
+        </div>`;
+        return;
+      }
+
+      const paged = paginateList(filtered, S.personnelPage, S.personnelPageSize);
+      S.personnelPage = paged.page;
+
+      container.innerHTML = `
+        ${renderPaginationHeader({ key: 'personnel', totalItems: paged.totalItems, startIdx: paged.startIdx, endIdx: paged.endIdx, pageSize: S.personnelPageSize })}
+        ${renderPersonnelTable_(paged.pageItems, paged.startIdx)}
+        ${renderPaginationBar({ key: 'personnel', page: paged.page, totalPages: paged.totalPages })}
+      `;
+
+      const sel = container.querySelector('[data-pg-size="personnel"]');
+      if (sel) {
+        sel.addEventListener('change', (e) => {
+          const v = e.target.value;
+          S.personnelPageSize = v === 'all' ? 'all' : parseInt(v, 10);
+          S.personnelPage = 1;
+          renderPersonnelSection();
+        });
+      }
+
+      container.querySelectorAll('[data-pg-key="personnel"]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const to = parseInt(btn.dataset.pgTo, 10);
+          if (!isNaN(to) && to >= 1 && to <= paged.totalPages) {
+            S.personnelPage = to;
+            renderPersonnelSection();
+          }
+        });
+      });
+
+      bindPersonnelRowEvents_();
+    };
 
     $('#btnAddPersonnel').addEventListener('click', () => personnelModal(null));
     $('#btnImportPersonnel').addEventListener('click', () => importPersonnelModal());
@@ -7354,25 +7407,19 @@ async function viewPersonnel(){
     const searchInp = $('#txtPersonnelSearch');
     if (searchInp) {
       searchInp.addEventListener('input', () => {
-        const q = searchInp.value.trim().toLowerCase();
-        const filtered = (S.cache.personnel || []).filter(p =>
-          String(p.Code || '').toLowerCase().includes(q) ||
-          String(p.FullName || '').toLowerCase().includes(q) ||
-          String(p.Position || '').toLowerCase().includes(q) ||
-          String(p.Department || '').toLowerCase().includes(q)
-        );
-        $('#personnelTableContainer').innerHTML = renderPersonnelTable_(filtered);
-        bindPersonnelRowEvents_();
+        S.personnelSearch = searchInp.value;
+        S.personnelPage = 1;
+        renderPersonnelSection();
       });
     }
 
-    bindPersonnelRowEvents_();
+    renderPersonnelSection();
   }catch(err){
     c.innerHTML = emptyBox('โหลดข้อมูลไม่สำเร็จ: ' + (err.message || err));
   }
 }
 
-function renderPersonnelTable_(list){
+function renderPersonnelTable_(list, startIdx = 0){
   if (!list.length) {
     return `<div class="py-12 text-center text-slate-400 text-sm">
       <i class="fa-solid fa-id-badge text-3xl mb-2 block opacity-40"></i>
@@ -7380,46 +7427,77 @@ function renderPersonnelTable_(list){
     </div>`;
   }
   return `
-    <table class="w-full text-left text-sm">
-      <thead>
-        <tr class="border-b border-slate-100 text-slate-400 text-xs">
-          <th class="py-3 px-3 font-bold w-12 text-center">#</th>
-          <th class="py-3 px-3 font-bold">รหัสบุคลากร</th>
-          <th class="py-3 px-3 font-bold">ชื่อ - นามสกุล</th>
-          <th class="py-3 px-3 font-bold">ตำแหน่ง</th>
-          <th class="py-3 px-3 font-bold">หลักสูตร / ฝ่ายงาน</th>
-          <th class="py-3 px-3 font-bold text-center w-24">สถานะ</th>
-          <th class="py-3 px-3 font-bold text-center w-28">จัดการ</th>
-        </tr>
-      </thead>
-      <tbody class="divide-y divide-slate-100">
-        ${list.map((p, idx) => `
-          <tr class="hover:bg-slate-50/60 transition group">
-            <td class="py-3 px-3 text-center text-xs text-slate-400">${idx + 1}</td>
-            <td class="py-3 px-3 font-mono font-bold text-sky-700 text-xs">${esc(p.Code)}</td>
-            <td class="py-3 px-3 font-bold text-slate-800">${esc(p.FullName)}</td>
-            <td class="py-3 px-3 text-slate-600 text-xs">${p.Position ? esc(p.Position) : '<span class="text-slate-300">-</span>'}</td>
-            <td class="py-3 px-3 text-slate-600 text-xs">${p.Department ? esc(p.Department) : '<span class="text-slate-300">-</span>'}</td>
-            <td class="py-3 px-3 text-center text-xs">
-              ${(p.Active == 1 || p.Active === true)
-                ? `<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">ใช้งาน</span>`
-                : `<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-500">ปิดใช้งาน</span>`
-              }
-            </td>
-            <td class="py-3 px-3 text-center">
-              <div class="flex items-center justify-center gap-1.5">
-                <button type="button" class="btn-edit-personnel min-w-[36px] min-h-[36px] rounded-xl bg-slate-100 hover:bg-sky-50 text-slate-600 hover:text-sky-600 transition grid place-content-center text-xs cursor-pointer active:scale-95" data-code="${esc(p.Code)}" title="แก้ไข">
-                  <i class="fa-solid fa-pen-to-square"></i>
-                </button>
-                <button type="button" class="btn-del-personnel min-w-[36px] min-h-[36px] rounded-xl bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-600 transition grid place-content-center text-xs cursor-pointer active:scale-95" data-code="${esc(p.Code)}" data-name="${esc(p.FullName)}" title="ลบ">
-                  <i class="fa-solid fa-trash-can"></i>
-                </button>
-              </div>
-            </td>
+    <div class="hidden sm:block overflow-x-auto">
+      <table class="w-full text-left text-sm">
+        <thead>
+          <tr class="border-b border-slate-100 text-slate-400 text-xs">
+            <th class="py-3 px-3 font-bold w-12 text-center">#</th>
+            <th class="py-3 px-3 font-bold">รหัสบุคลากร</th>
+            <th class="py-3 px-3 font-bold">ชื่อ - นามสกุล</th>
+            <th class="py-3 px-3 font-bold">ตำแหน่ง</th>
+            <th class="py-3 px-3 font-bold">หลักสูตร / ฝ่ายงาน</th>
+            <th class="py-3 px-3 font-bold text-center w-24">สถานะ</th>
+            <th class="py-3 px-3 font-bold text-center w-28">จัดการ</th>
           </tr>
-        `).join('')}
-      </tbody>
-    </table>`;
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          ${list.map((p, idx) => `
+            <tr class="hover:bg-slate-50/60 transition group">
+              <td class="py-3 px-3 text-center text-xs text-slate-400">${startIdx + idx + 1}</td>
+              <td class="py-3 px-3 font-mono font-bold text-sky-700 text-xs">${esc(p.Code)}</td>
+              <td class="py-3 px-3 font-bold text-slate-800">${esc(p.FullName)}</td>
+              <td class="py-3 px-3 text-slate-600 text-xs">${p.Position ? esc(p.Position) : '<span class="text-slate-300">-</span>'}</td>
+              <td class="py-3 px-3 text-slate-600 text-xs">${p.Department ? esc(p.Department) : '<span class="text-slate-300">-</span>'}</td>
+              <td class="py-3 px-3 text-center text-xs">
+                ${(p.Active == 1 || p.Active === true)
+                  ? `<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">ใช้งาน</span>`
+                  : `<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-500">ปิดใช้งาน</span>`
+                }
+              </td>
+              <td class="py-3 px-3 text-center">
+                <div class="flex items-center justify-center gap-1.5">
+                  <button type="button" class="btn-edit-personnel min-w-[36px] min-h-[36px] rounded-xl bg-slate-100 hover:bg-sky-50 text-slate-600 hover:text-sky-600 transition grid place-content-center text-xs cursor-pointer active:scale-95" data-code="${esc(p.Code)}" title="แก้ไข">
+                    <i class="fa-solid fa-pen-to-square"></i>
+                  </button>
+                  <button type="button" class="btn-del-personnel min-w-[36px] min-h-[36px] rounded-xl bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-600 transition grid place-content-center text-xs cursor-pointer active:scale-95" data-code="${esc(p.Code)}" data-name="${esc(p.FullName)}" title="ลบ">
+                    <i class="fa-solid fa-trash-can"></i>
+                  </button>
+                </div>
+              </td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    </div>
+    <div class="block sm:hidden space-y-3">
+      ${list.map((p, idx) => `
+        <div class="rounded-2xl border border-slate-200/80 bg-slate-50/40 p-3.5 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="text-xs font-bold text-slate-400">#${startIdx + idx + 1}</span>
+              <span class="font-mono font-bold text-sky-700 text-xs">${esc(p.Code)}</span>
+            </div>
+            ${(p.Active == 1 || p.Active === true)
+              ? `<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">ใช้งาน</span>`
+              : `<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-500 shrink-0">ปิดใช้งาน</span>`
+            }
+          </div>
+          <div class="min-w-0">
+            <div class="font-bold text-slate-800 text-sm break-words">${esc(p.FullName)}</div>
+            <div class="text-xs text-slate-600 mt-1 break-words">${p.Position ? esc(p.Position) : '-'}</div>
+            <div class="text-xs text-slate-500 mt-0.5 break-words">${p.Department ? esc(p.Department) : '-'}</div>
+          </div>
+          <div class="flex items-center gap-2 pt-1">
+            <button type="button" class="btn-edit-personnel flex-1 min-h-[44px] px-3 rounded-xl bg-white border border-slate-200 text-slate-700 active:bg-sky-50 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer" data-code="${esc(p.Code)}">
+              <i class="fa-solid fa-pen-to-square text-sky-600"></i> แก้ไข
+            </button>
+            <button type="button" class="btn-del-personnel flex-1 min-h-[44px] px-3 rounded-xl bg-white border border-slate-200 text-rose-600 active:bg-rose-50 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer" data-code="${esc(p.Code)}" data-name="${esc(p.FullName)}">
+              <i class="fa-solid fa-trash-can"></i> ลบ
+            </button>
+          </div>
+        </div>
+      `).join('')}
+    </div>`;
 }
 
 function bindPersonnelRowEvents_(){

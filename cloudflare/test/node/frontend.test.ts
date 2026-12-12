@@ -528,4 +528,43 @@ describe('upload helpers (executed from the page source)', () => {
     expect(helpers.formatFullNameWithPrefix_('ว่าที่ ร.ต.', 'สมชาย ใจดี')).toBe('ว่าที่ ร.ต. สมชาย ใจดี');
     expect(helpers.formatFullNameWithPrefix_('นาย', 'นายสมรักษ์ คำดี')).toBe('นายสมรักษ์ คำดี');
   });
+
+  it('paginates personnel list at 10 per page with desktop table and mobile card layout', () => {
+    const viewStart = html.indexOf('async function viewPersonnel(){');
+    const renderStart = html.indexOf('function renderPersonnelTable_(', viewStart);
+    const bindStart = html.indexOf('function bindPersonnelRowEvents_(', renderStart);
+    expect(viewStart).toBeGreaterThan(-1);
+    expect(renderStart).toBeGreaterThan(viewStart);
+    expect(bindStart).toBeGreaterThan(renderStart);
+
+    const viewBody = html.slice(viewStart, renderStart);
+    expect(viewBody).toContain('S.personnelPageSize = S.personnelPageSize || 10;');
+    expect(viewBody).toContain('paginateList(filtered, S.personnelPage, S.personnelPageSize)');
+    expect(viewBody).toContain("renderPaginationHeader({ key: 'personnel'");
+    expect(viewBody).toContain("renderPaginationBar({ key: 'personnel'");
+
+    const renderBody = html.slice(renderStart, bindStart);
+    expect(renderBody).toContain('startIdx + idx + 1');
+    expect(renderBody).toContain('hidden sm:block');
+    expect(renderBody).toContain('sm:hidden');
+    expect(renderBody).toContain('min-h-[44px]');
+
+    const pgStart = html.indexOf('function paginateList(');
+    const pgEnd = html.indexOf('function renderPaginationHeader(');
+    expect(pgStart).toBeGreaterThan(-1);
+    expect(pgEnd).toBeGreaterThan(pgStart);
+    const paginateList = new Function(`${html.slice(pgStart, pgEnd)}; return paginateList;`)();
+
+    const eleven = Array.from({ length: 11 }, (_, i) => ({ Code: String(1000 + i + 1) }));
+    const p1 = paginateList(eleven, 1, 10);
+    expect(p1).toMatchObject({ totalItems: 11, totalPages: 2, page: 1, startIdx: 0, endIdx: 10 });
+    expect(p1.pageItems).toHaveLength(10);
+
+    const p2 = paginateList(eleven, 2, 10);
+    expect(p2).toMatchObject({ totalItems: 11, totalPages: 2, page: 2, startIdx: 10, endIdx: 11 });
+    expect(p2.pageItems).toEqual([{ Code: '1011' }]);
+
+    const clamped = paginateList(eleven.slice(0, 10), 2, 10);
+    expect(clamped).toMatchObject({ totalItems: 10, totalPages: 1, page: 1, startIdx: 0, endIdx: 10 });
+  });
 });
